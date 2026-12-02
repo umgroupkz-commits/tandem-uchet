@@ -1,5 +1,5 @@
 -- Полный снимок схемы учёта Тандем KZ (схема tandem + функции public.tandem_*).
--- Снят из боевой базы каталогом PostgreSQL 2026-11-27 запросом db/schema/snapshot-query.sql
+-- Снят из боевой базы каталогом PostgreSQL 2026-12-02 запросом db/schema/snapshot-query.sql
 -- и собран tools/build-schema-snapshot.mjs. Данных не содержит.
 -- Назначение: поднять пустую базу на собственном сервере одной командой
 --   psql -v ON_ERROR_STOP=1 -f db/schema/tandem_full.sql
@@ -1008,9 +1008,9 @@ begin
     -- Числа: пробелы и запятая — как на экране точки (num()), мусор — отказ с именем поля.
     select f.label, f.val into v_lbl, v_val from (
       select 0 as g, v.n::bigint as ord, v.label, v.val from (values
-        (1, 'Наличные'::text, payload->>'cash'), (2, 'Kaspi QR', payload->>'kaspi_qr'),
-        (3, 'Перевод на счёт', payload->>'transfer'), (4, 'Карта через терминал', payload->>'card'),
-        (5, 'QR по выписке', payload->>'qr_statement'), (6, 'Переводы по выписке', payload->>'tr_statement'),
+        (1, 'Наличные'::text, payload->>'cash'), (2, 'Kaspi', payload->>'kaspi_qr'),   /* 0075 */
+        (3, 'Перевод', payload->>'transfer'), (4, 'Народный', payload->>'card'),
+        (5, 'Kaspi по выписке', payload->>'qr_statement'), (6, 'Народный по выписке', payload->>'tr_statement'),
         (7, 'Остаток на начало', payload->>'cash_open'), (8, 'Сдано / инкассация', payload->>'cash_handed'),
         (9, 'Фактически пересчитано', payload->>'cash_counted')) v(n, label, val)
       union all
@@ -9585,11 +9585,11 @@ create or replace view tandem.v_daily as
     r.tr_statement,
         CASE
             WHEN r.qr_statement IS NULL THEN NULL::numeric
-            ELSE r.kaspi_qr - r.qr_statement
+            ELSE r.kaspi_qr + r.transfer - r.qr_statement
         END AS diff_qr,
         CASE
             WHEN r.tr_statement IS NULL THEN NULL::numeric
-            ELSE r.transfer - r.tr_statement
+            ELSE r.card - r.tr_statement
         END AS diff_transfer,
     r.cash_open,
     r.cash_handed,
