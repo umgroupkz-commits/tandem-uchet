@@ -29,7 +29,8 @@ const NEXT: Record<string, [string, string][]> = {
   awaiting_pickup: [["issued", "Выдан"], ["not_collected", "Не забрали"]],
 };
 const REASON = new Set(["rejected", "cancelled", "not_collected"]);
-const PAY: [string, string][] = [["cash", "Наличные"], ["kaspi_qr", "Kaspi QR"], ["transfer", "Перевод"], ["card", "Карта"]];
+// Каналы оплаты - по банкам, как на кассе (миграция 0075): kaspi_qr - всё, что пришло на Kaspi, card - терминал Народного.
+const PAY: [string, string][] = [["cash", "Наличные"], ["kaspi_qr", "Kaspi"], ["card", "Народный"]];
 const dm = (d: string) => d.slice(8, 10) + "." + d.slice(5, 7);
 
 export function cardText(o: Order): string {

@@ -59,6 +59,9 @@ Deno.test("кнопки: «Доставлен» — сначала способ 
   await s.cards.onUpdate(cb(42, "s:7:delivered", "Андрей"));
   assertEquals(s.statuses.length, 0);
   assert(JSON.stringify(s.tg.calls).includes("p:7:cash"));
+  const ask = s.tg.calls.find((c) => JSON.stringify(c.p).includes("p:7:cash"))!;
+  const row = (ask.p.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard[0];
+  assertEquals(row.map((b) => [b.text, b.callback_data]), [["Наличные", "p:7:cash"], ["Kaspi", "p:7:kaspi_qr"], ["Народный", "p:7:card"]]);
   await s.cards.onUpdate(cb(42, "p:7:kaspi_qr", "Андрей"));
   assertEquals(s.statuses[0].slice(0, 3), [7, "delivered", "Андрей"]);
   assertEquals((s.statuses[0][3] as { pay_kind: string }).pay_kind, "kaspi_qr");
