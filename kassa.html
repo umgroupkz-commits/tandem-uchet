@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1F3864">
 <title>Тандем KZ — касса</title>
-<link rel="stylesheet" href="kassa.css?v=35">
+<link rel="stylesheet" href="kassa.css?v=36">
 <style>
   /* «Смена»: заголовки блоков «Не на сервере» (очередь планшета любой даты) и «На сервере» */
   .shift .qhead{font-size:15px;color:var(--ink2);margin:16px 0 8px}
@@ -15,7 +15,7 @@
 <body>
 <div id="login" class="login" hidden>
   <h1>Касса · Тандем KZ</h1>
-  <p class="sub">Вход для продавца · сборка 35</p>
+  <p class="sub">Вход для продавца · сборка 36</p>
   <label for="lpoint">Точка</label>
   <select id="lpoint"><option value="">Загружаю точки…</option></select>
   <label for="lpin">Код точки</label>
@@ -65,9 +65,8 @@
       </div>
       <div class="pay" id="pay">
         <button data-pay="cash">Наличные</button>
-        <button data-pay="kaspi_qr">Kaspi QR</button>
-        <button data-pay="transfer">Перевод</button>
-        <button data-pay="card">Карта</button>
+        <button data-pay="kaspi_qr">Kaspi</button>
+        <button data-pay="card">Народный</button>
       </div>
     </aside>
   </main>
@@ -91,9 +90,9 @@
   </div>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="config.js?v=35"></script>
-<script src="js/feedback.js?v=35"></script>
-<script src="js/tour.js?v=35"></script>
-<script type="module" src="js/kassa/app.js?v=35"></script>
+<script src="config.js?v=36"></script>
+<script src="js/feedback.js?v=36"></script>
+<script src="js/tour.js?v=36"></script>
+<script type="module" src="js/kassa/app.js?v=36"></script>
 </body>
 </html>

@@ -2,16 +2,19 @@
 // попадает в дневной отчёт точки и на склад (миграция 0033). Связь на точках нестабильная, поэтому
 // чек сначала кладётся в очередь планшета (localStorage) и досылается в фоне; сервер узнаёт
 // повторную досылку по uid и второй чек не создаёт.
-import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=35";
-import { mountOrders, stopOrders } from "./orders.js?v=35";
-import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=35";
+import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=36";
+import { mountOrders, stopOrders } from "./orders.js?v=36";
+import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=36";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
 // без config.js молча писал бы в тестовую базу (ревизия 22.11.2026).
 const API = window.TANDEM_API_URL || (/\.github\.io$/.test(location.hostname) ? "https://qeehxcnnuzuwskznhdyg.supabase.co/functions/v1/uchet" : location.origin + "/");
 const $ = (id) => document.getElementById(id);
-const PAY = { cash: "Наличные", kaspi_qr: "Kaspi QR", transfer: "Перевод", card: "Карта" };
+// 0075: оплату делят по банкам, а не по способу: kaspi_qr - всё на Kaspi (QR, карта, перевод), card - терминал Народного
+// (QR и карта). transfer остался у старых чеков и считается вместе с Kaspi.
+const PAY = { cash: "Наличные", kaspi_qr: "Kaspi", card: "Народный" };
+const payName = (k) => PAY[k] || (k === "transfer" ? PAY.kaspi_qr : k);
 const MAX_TILES = 150;
 const TIMEOUT = 20000;   // дольше ответа не ждём: повисший запрос не должен останавливать досылку
 const CLOSED_POLL = 180000;   // как часто переспрашивать, не закрыли ли смену с другого устройства
@@ -437,7 +440,7 @@ function drawCart() {
   // Исправление чека: прежний способ оплаты подсвечен, чтобы было видно, что именно меняется.
   for (const b of $("pay").querySelectorAll("button")) {
     b.disabled = !S.cart.length;
-    const was = !!S.editUid && b.dataset.pay === S.editPay;
+    const was = !!S.editUid && b.dataset.pay === (S.editPay === "transfer" ? "kaspi_qr" : S.editPay);
     b.classList.toggle("was", was);
     b.title = was ? "Этим способом чек был оплачен до исправления" : "";
   }
@@ -458,8 +461,8 @@ function clearCart() {
 function sheet(open) { $("receipt").classList.toggle("open", open); $("scrim").hidden = !open; }
 
 // Кнопка способа оплаты. До пробития: цена у каждой строки (чек на 0 ₸ не пробивается ни одним способом),
-// переспрос подозрительных строк, затем окно подтверждения — у наличных окно сдачи, у Kaspi QR, карты
-// и перевода «оплата прошла?»: одно случайное касание больше не пробивает чек.
+// переспрос подозрительных строк, затем окно подтверждения — у наличных окно сдачи, у Kaspi
+// и Народного «оплата прошла?»: одно случайное касание больше не пробивает чек.
 let paying = false;
 async function startPay(kind) {
   if (!S.cart.length || dlgOpen || paying) return;
@@ -499,7 +502,7 @@ function pay(kind, got) {
   // «Чек пробит · 810 ₸ · Наличные · сдача 190 ₸»: сдача остаётся перед глазами и после окна наличных.
   // Без связи — честно: чек на планшете и уйдёт позже (досылка), а не «пробит».
   const change = kind === "cash" && got > 0 ? r2(got - entry.total) : null;
-  const what = money(entry.total) + " · " + PAY[kind] + (change === null ? "" : change > 0 ? " · сдача " + money(change) : " · без сдачи")
+  const what = money(entry.total) + " · " + payName(kind) + (change === null ? "" : change > 0 ? " · сдача " + money(change) : " · без сдачи")
     + (late ? ". Смена уже закрыта — закройте её заново" : "");
   const offMsg = (edit ? "Правка чека сохранена на планшете" : "Чек сохранён на планшете") + ", уйдёт при связи · " + what;
   const off = !S.online || (typeof navigator !== "undefined" && navigator.onLine === false);
@@ -585,11 +588,10 @@ function dialog(o) {
     setTimeout(() => { const f = o.focus || main; f.focus(); if (f.select) f.select(); }, 0);
   });
 }
-// Безнал: «Kaspi QR · 1 700 ₸ — оплата прошла?» Enter — пробить.
-const PAY_HINT = { kaspi_qr: "Проверьте, что оплата пришла в Kaspi.", card: "Проверьте, что терминал показал «Одобрено».",
-  transfer: "Проверьте, что перевод пришёл." };
+// Безнал: «Kaspi · 1 700 ₸ — оплата прошла?» Enter — пробить.
+const PAY_HINT = { kaspi_qr: "QR, карта или перевод на Kaspi: проверьте, что деньги пришли.", card: "QR или карта: проверьте, что терминал Народного показал «Одобрено»." };
 async function confirmPay(kind) {
-  return !!(await dialog({ title: PAY[kind] + " · " + money(cartTotal()) + " — оплата прошла?",
+  return !!(await dialog({ title: payName(kind) + " · " + money(cartTotal()) + " — оплата прошла?",
     text: (S.editUid ? "Исправление чека №" + (S.editNo || "—") + ". " : "") + (PAY_HINT[kind] || ""),
     warn: payWarn(),
     buttons: [{ text: "Отмена", value: false }, { text: S.editUid ? "Исправить чек" : "Пробить чек", value: true, primary: true }] }));
@@ -865,7 +867,8 @@ async function drawShift() {
     el("div", { class: "kpis" },
       el("div", { class: "kpi main" }, el("span", {}, offline ? "Не отправлено" : "Итого за смену"), el("b", {}, money(t.total))),
       el("div", { class: "kpi" }, el("span", {}, offline ? "Чеков не отправлено" : "Чеков"), el("b", {}, String(t.count))),
-      ...(offline ? [] : Object.entries(PAY).map(([k, title]) => el("div", { class: "kpi" }, el("span", {}, title), el("b", {}, money(t[k])))))),
+      ...(offline ? [] : Object.entries(PAY).map(([k, title]) => el("div", { class: "kpi" }, el("span", {}, title),
+        el("b", {}, money(t[k] + (k === "kaspi_qr" ? t.transfer : 0))))))),
     el("div", { class: "shiftbar" },
       el("a", { class: "link", href: "index.html", onclick: closeShift }, "Закрыть смену: пересчёт наличных и расходы →"),
       el("button", { class: "link", onclick: drawShift }, "Обновить список")),
@@ -961,8 +964,8 @@ function moneyLog(j) {
     " Сверьте с формой закрытия смены: размен - «Остаток на начало», изъятия на расходы - «Расходы из кассы».",
     el("ul", { class: "clines" }, rows.map(line)));
 }
-// Webkassa: 0 наличные, 1 карта, 4 мобильные платежи (Kaspi QR и перевод).
-const WK_PAY = { 0: "Наличные", 1: "Карта", 4: "Kaspi QR и перевод" };
+// Webkassa: 0 наличные, 1 карта (у нас - Народный), 4 мобильный платёж (у нас - Kaspi).
+const WK_PAY = { 0: "Наличные", 1: "Народный (карта)", 4: "Kaspi (мобильный платёж)" };
 async function showX(btn) {
   if (dlgOpen) return;
   btn.disabled = true;
@@ -1040,7 +1043,7 @@ function checkCard(c, local, closedAt, onAct) {
   return el("div", { class: "chk" + (isVoid ? " void" : "") + (local ? (bad ? " rejected" : " pending") : "") },
     el("div", { class: "chead" },
       el("b", {}, c.no ? "Чек №" + c.no : "Новый чек"), el("span", { class: "dim" }, (local || (c.date && c.date !== today()) ? ddmm(c.date) + " " : "") + time + (c.seller ? " · " + c.seller : "")),
-      el("span", { class: "pill" }, PAY[c.pay_kind] || c.pay_kind),
+      el("span", { class: "pill" }, payName(c.pay_kind)),
       local ? el("span", { class: "pill " + (bad ? "bad" : "warn") }, drop ? "удаляется" : bad ? "не принят" : "ждёт отправки") : null,
       late ? el("span", { class: "pill late", title: "Пробит после закрытия смены: в закрытый отчёт не вошёл" }, "после закрытия") : null,
       !local && c.edited ? el("span", { class: "pill warn" }, "исправлен") : null,

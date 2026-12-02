@@ -110,7 +110,7 @@ try {
     if (process.env.TANDEM_SHOTS) { const sh = await send("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(path.join(process.env.TANDEM_SHOTS, "kassa-cash.png"), Buffer.from(sh.result.data, "base64")); }
     await js("document.getElementById('cashcancel').click();");
     await js("document.getElementById('tab-shift').click();");
-    check("касса: вкладка «Смена» показывает итоги", await until("document.querySelectorAll('#shift .kpi').length === 6"), await js("return document.getElementById('shift').innerText.slice(0, 160)"));
+    check("касса: вкладка «Смена» показывает итоги: наличные, Kaspi, Народный", await until("document.querySelectorAll('#shift .kpi').length === 5 && [...document.querySelectorAll('#shift .kpi span')].map((e) => e.textContent).join().endsWith('Наличные,Kaspi,Народный')"), await js("return document.getElementById('shift').innerText.slice(0, 160)"));
     await send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
     await js("document.getElementById('tab-sale').click();");
     check("касса на телефоне: страница не шире экрана, чек спрятан в нижнюю панель", await js("return document.documentElement.scrollWidth <= 380 && getComputedStyle(document.getElementById('cartbar')).display !== 'none'"), await js("return document.documentElement.scrollWidth"));

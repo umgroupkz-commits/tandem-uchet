@@ -156,7 +156,7 @@ button.tfb-btn,#tfb-ov button{width:auto}
   <header>
     <div>
       <h1>Тандем KZ · дневной отчёт</h1>
-      <div class="sub">Заполняется в конце смены · сборка 35</div>
+      <div class="sub">Заполняется в конце смены · сборка 36</div>
     </div>
   </header>
 
@@ -220,12 +220,12 @@ button.tfb-btn,#tfb-ov button{width:auto}
     <h2>Выручка за смену</h2>
     <label for="cash">Наличные, ₸</label>
     <input id="cash" inputmode="decimal" placeholder="0">
-    <label for="kaspi_qr">Kaspi QR, ₸</label>
+    <label for="kaspi_qr">Kaspi, ₸</label>
     <input id="kaspi_qr" inputmode="decimal" placeholder="0">
-    <label for="transfer">Перевод на счёт, ₸</label>
-    <input id="transfer" inputmode="decimal" placeholder="0">
-    <label for="card">Карта через терминал, ₸</label>
+    <div class="hint" style="margin-top:4px">Всё, что пришло на Kaspi за день: QR, карта и переводы - одной суммой.</div>
+    <label for="card">Народный, ₸</label>
     <input id="card" inputmode="decimal" placeholder="0">
+    <div class="hint" style="margin-top:4px">Всё, что прошло через терминал Народного: QR и карты - одной суммой.</div>
     <div class="hint" id="moneyhint" hidden>Суммы собраны из чеков кассы и здесь не правятся. Ошибку в чеке исправляют в кассе, вкладка «Смена»: чек, пробитый в налоговой, отменяют («Отменить чек» - будет чек возврата) и пробивают заново; чек без фискального признака - «Исправить».</div>
     <div class="tot"><span>Итого выручка</span><span id="total">0 ₸</span></div>
   </div>
@@ -233,10 +233,10 @@ button.tfb-btn,#tfb-ov button{width:auto}
   <div class="card">
     <h2>Сверка с выписками</h2>
     <div class="row2">
-      <div><label for="qr_statement">QR по выписке</label><input id="qr_statement" inputmode="decimal" placeholder="—"></div>
-      <div><label for="tr_statement">Переводы по выписке</label><input id="tr_statement" inputmode="decimal" placeholder="—"></div>
+      <div><label for="qr_statement">Kaspi по выписке</label><input id="qr_statement" inputmode="decimal" placeholder="—"></div>
+      <div><label for="tr_statement">Народный по выписке</label><input id="tr_statement" inputmode="decimal" placeholder="—"></div>
     </div>
-    <div class="hint">Заполняется в тот же день из личного кабинета терминала и выписки счёта. Если не заполнить — отчёт примут, но он останется непроверенным.</div>
+    <div class="hint">Заполняется в тот же день: Kaspi - из приложения Kaspi Pay, Народный - из итога терминала или выписки. Если не заполнить — отчёт примут, но он останется непроверенным.</div>
   </div>
 
   <div class="card">
@@ -429,8 +429,8 @@ button.tfb-btn,#tfb-ov button{width:auto}
     <div class="hint" style="margin:0 0 10px">Нажмите на строку — раскроется весь отчёт: позиции, расходы, отмены чеков, комментарий.</div>
     <div class="scroll">
       <table>
-        <thead><tr><th>Дата</th><th>Точка</th><th style="text-align:right">Нал.</th><th style="text-align:right">QR</th>
-          <th style="text-align:right">Перевод</th><th style="text-align:right">Карта</th><th style="text-align:right">Итого</th>
+        <thead><tr><th>Дата</th><th>Точка</th><th style="text-align:right">Нал.</th><th style="text-align:right">Kaspi</th>
+          <th style="text-align:right">Народный</th><th style="text-align:right">Итого</th>
           <th style="text-align:right">Сдано</th><th style="text-align:right">Расходы из кассы</th><th>Проверка</th></tr></thead>
         <tbody id="dbody"></tbody>
       </table>
@@ -483,9 +483,9 @@ button.tfb-btn,#tfb-ov button{width:auto}
   </div>
 </div>
 
-<script src="config.js?v=35"></script>
-<script src="js/feedback.js?v=35"></script>
-<script src="js/tour.js?v=35"></script>
-<script src="app.js?v=35"></script>
+<script src="config.js?v=36"></script>
+<script src="js/feedback.js?v=36"></script>
+<script src="js/tour.js?v=36"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

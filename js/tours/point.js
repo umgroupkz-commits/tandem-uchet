@@ -19,8 +19,8 @@
     return isFinite(n) ? n : 0;
   };
   const numStr = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
-  const KASPI = "1000", TRANSFER = "500", CARD = "250";
-  const NONCASH = 1000 + 500 + 250;
+  const KASPI = "1500", HALYK = "250";   // 0075: каналы - банки
+  const NONCASH = 1500 + 250;
   const cashValue = () => numStr(Math.max(0, money("stotal") - NONCASH));   // наличные = по позициям − безнал
   const countedValue = () => numStr(money("cash_expected"));                  // пересчитано = «должно остаться»
 
@@ -55,9 +55,9 @@
         action: "next", target: "#fmode" },
       { title: "Дата отчёта", text: "Сегодняшняя дата стоит сама. Отчёт за прошлый день - выберите его дату: программа откроет отчёт того дня, его можно дописать или поправить.",
         action: "next", target: "#date" },
-      { title: "Выручка за смену", text: "Деньги за смену по каналам: наличные, Kaspi QR, перевод на счёт, карта через терминал. Внизу программа сама складывает «Итого выручка».",
+      { title: "Выручка за смену", text: "Деньги за смену: наличные, Kaspi (QR, карта и переводы вместе) и Народный (его терминал: QR и карты). Внизу программа сама складывает «Итого выручка».",
         action: "next", target: ".card:has(#cash)" },
-      { title: "Сверка с выписками", text: "Раньше Kaspi и переводы сверяли с выпиской в конце месяца. Здесь - в тот же день: сумма из кабинета Kaspi и из выписки счёта. Не заполнили - отчёт примут, но он останется непроверенным.",
+      { title: "Сверка с выписками", text: "Раньше Kaspi и переводы сверяли с выпиской в конце месяца. Здесь - в тот же день: сумма из приложения Kaspi и итог терминала Народного. Не заполнили - отчёт примут, но он останется непроверенным.",
         action: "next", target: ".card:has(#qr_statement)" },
       { title: "Движение наличных", text: "Размен на начало, сколько сдали (инкассация) и сколько пересчитали руками. Программа сама считает, сколько должно остаться в кассе.",
         action: "next", target: ".card:has(#cash_counted)" },
@@ -96,12 +96,12 @@
       { title: "Ещё позиция", text: "Так же добавьте вторую позицию: наберите «чай».", action: "type", target: "#sq", value: "чай" },
       { title: "Выберите «" + TEA + "»", text: "Нажмите на позицию.", action: "click", target: { text: TEA, sel: "#sres .sitem" } },
       { title: "Количество", text: "Впишите, сколько продали.", action: "type", target: qtyOf(TEA), value: "10" },
-      { title: "Наличные", text: "Теперь деньги. «Итого по позициям» программа посчитала сама. В уроке наличные - это итог по позициям минус то, что пришло на Kaspi, переводом и картой (их внесём следующим шагом). В жизни вписываете то, что в кассе.",
+      { title: "Наличные", text: "Теперь деньги. «Итого по позициям» программа посчитала сама. В уроке наличные - это итог по позициям минус то, что пришло на Kaspi и Народный (их внесём следующим шагом). В жизни вписываете то, что в кассе.",
         action: "type", target: "#cash", get value() { return cashValue(); } },
-      { title: "Kaspi, перевод, карта", text: "Впишите остальные каналы. Пусто - значит ноль.", action: "fill", target: ".card:has(#cash)",
-        fields: [{ target: "#kaspi_qr", value: KASPI, label: "Kaspi QR" }, { target: "#transfer", value: TRANSFER, label: "перевод" }, { target: "#card", value: CARD, label: "карта" }] },
-      { title: "Сверка с выписками", text: "Из кабинета Kaspi и выписки счёта - сколько пришло за день. Совпало с выручкой - проверка станет зелёной.", action: "fill", target: ".card:has(#qr_statement)",
-        fields: [{ target: "#qr_statement", value: KASPI, label: "QR по выписке" }, { target: "#tr_statement", value: TRANSFER, label: "переводы по выписке" }] },
+      { title: "Kaspi и Народный", text: "Впишите суммы за день по каждому банку. Пусто - значит ноль.", action: "fill", target: ".card:has(#cash)",
+        fields: [{ target: "#kaspi_qr", value: KASPI, label: "Kaspi" }, { target: "#card", value: HALYK, label: "Народный" }] },
+      { title: "Сверка с выписками", text: "Из приложения Kaspi и с терминала Народного - сколько пришло за день. Совпало с выручкой - проверка станет зелёной.", action: "fill", target: ".card:has(#qr_statement)",
+        fields: [{ target: "#qr_statement", value: KASPI, label: "Kaspi по выписке" }, { target: "#tr_statement", value: HALYK, label: "Народный по выписке" }] },
       { title: "Расход из кассы", text: "Брали деньги из кассы - например, на пакеты? Раньше это писали на обороте отчёта. Здесь - отдельной строкой: нажмите «+ строка расхода».",
         action: "click", target: "#addexp" },
       { title: "Строка расхода", text: "Кому и на что, сумма и номер чека. Без номера чека строка подсветится у руководителя как нарушение.", action: "fill", target: "#exp .erow:last-child",

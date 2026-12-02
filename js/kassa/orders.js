@@ -1,10 +1,10 @@
 // Вкладка «Заказы» кассы (0050): заказы клиентов из WhatsApp-бота. Новый заказ продавец подтверждает
 // здесь или в Telegram — кто первым; дальше ведёт статусы до выдачи. «Выдан»/«Доставлен» пробивает чек
 // на сервере (uid заказа), очередь чеков планшета не участвует.
-import { el, fmt, toast } from "../office/ui.js?v=35";
+import { el, fmt, toast } from "../office/ui.js?v=36";
 
 const POLL = 20000;
-const PAY = { cash: "Наличные", kaspi_qr: "Kaspi QR", transfer: "Перевод", card: "Карта" };
+const PAY = { cash: "Наличные", kaspi_qr: "Kaspi", card: "Народный" };   // 0075: по банкам, как на кассе
 const NEXT = {
   new: [["confirmed", "Подтвердить"], ["awaiting_prepay", "С предоплатой"], ["rejected", "Отказать"]],
   awaiting_prepay: [["paid", "Оплата пришла"], ["cancelled", "Отменить"]],

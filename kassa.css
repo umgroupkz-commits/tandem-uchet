@@ -87,7 +87,7 @@ header.top{display:flex;align-items:center;gap:10px;padding:6px 14px;background:
 .rtotal b{font:700 24px/1 ui-monospace,"Cascadia Mono",Consolas,monospace}
 .pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .pay button{min-height:54px;font-size:17px;background:var(--accent);border-color:var(--accent);color:#fff}
-.pay button[data-pay=cash]{background:var(--ok);border-color:var(--ok)}
+.pay button[data-pay=cash]{background:var(--ok);border-color:var(--ok);grid-column:1/-1}
 .editing .paper{border-color:var(--warn);box-shadow:0 0 0 2px var(--warnbg)}
 
 /* ---------- смена ---------- */

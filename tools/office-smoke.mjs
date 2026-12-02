@@ -1264,6 +1264,17 @@ SECTIONS.review = async (ctx) => {
   r = await call("save_report", { pin, point_id: "zz_test", date: "2024-04-01", cash: "abc" });
   check("ревью: мусор в сумме — понятная ошибка", r.ok === false && /Неверное число/.test(r.error || ""), r);
 
+  // 0075: оплаты по банкам - Kaspi (kaspi_qr + старый transfer) сверяется со своей выпиской, Народный (card) - со своей.
+  r = await call("save_report", { pin, point_id: "zz_test", date: "2024-04-02", comment: "ZZ_TEST_ревью", cash: 1000, kaspi_qr: 300, transfer: 200, card: 150,
+    qr_statement: 500, tr_statement: 150 });
+  check("оплаты по банкам: Kaspi и Народный сходятся каждый со своей выпиской", r.ok && near(r.report.revenue_total, 1650)
+    && near(r.report.diff_qr, 0) && near(r.report.diff_transfer, 0), r.report);
+  r = await call("save_report", { pin, point_id: "zz_test", date: "2024-04-02", comment: "ZZ_TEST_ревью", cash: 1000, kaspi_qr: 500, transfer: 0, card: 150,
+    qr_statement: 480, tr_statement: 100 });
+  check("оплаты по банкам: расхождение по каждому банку своё", r.ok && near(r.report.diff_qr, 20) && near(r.report.diff_transfer, 50), r.report);
+  r = await call("save_report", { pin, point_id: "zz_test", date: "2024-04-02", cash: 1000, card: "abc" });
+  check("оплаты по банкам: ошибка называет поле «Народный»", r.ok === false && /Народный/.test(r.error || ""), r);
+
   // Касса: отмена — только с причиной; закрытая смена не правится, собственник открывает её заново.
   const day = today;
   const K = (action, p) => call(action, { pin, point_id: "zz_kassa", ...p });

@@ -83,18 +83,20 @@ function lateOf(x) {
   return { n: n, sum: num(x.late_sum), known: x.late_cash !== undefined && x.late_cash !== null,
            cash: num(x.late_cash), kaspi: num(x.late_kaspi), card: num(x.late_card), transfer: num(x.late_transfer) };
 }
+function kaspiOf(x) { return round2(num(x && x.kaspi_qr) + num(x && x.transfer)); }
 // Отчёт кассы на момент закрытия: из денег и расхождений вычтены поздние чеки. Повторное закрытие смены
 // сворачивает их в отчёт (late_checks снова 0) — тогда это просто цифры отчёта. null в расхождении —
 // «не сверяли» (выписки или пересчёта нет) и остаётся null.
+// 0075: деньги делят по банкам, а не по способу: kaspi — всё, что пришло на Kaspi (QR, карта, перевод; в старых
+// отчётах перевод лежит отдельной колонкой), card — всё, что пришло на Народный (QR и карта его терминала).
 function closeView(x) {
   var L = lateOf(x), k = L && L.known ? L : { cash: 0, kaspi: 0, transfer: 0, card: 0 };
   var sub = function (v, d) { return v === null || v === undefined ? null : round2(num(v) - d); };
   return {
     late: L, shifted: !!(L && L.known),
-    cash: round2(num(x.cash) - k.cash), kaspi: round2(num(x.kaspi_qr) - k.kaspi),
-    transfer: round2(num(x.transfer) - k.transfer), card: round2(num(x.card) - k.card),
+    cash: round2(num(x.cash) - k.cash), kaspi: round2(kaspiOf(x) - k.kaspi - k.transfer), card: round2(num(x.card) - k.card),
     expected: round2(num(x.cash_expected) - k.cash),
-    diffCash: sub(x.diff_cash, k.cash), diffQr: sub(x.diff_qr, k.kaspi), diffTr: sub(x.diff_transfer, k.transfer)
+    diffCash: sub(x.diff_cash, k.cash), diffQr: sub(x.diff_qr, k.kaspi + k.transfer), diffTr: sub(x.diff_transfer, k.card)
   };
 }
 /* «Смену сдал» у кассы при повторном закрытии (kassa Д6, owner У9): в поле — кто закрывает сейчас
@@ -303,7 +305,7 @@ function showForm() {
   $('moneyhint').textContent = 'Суммы собраны из чеков кассы и здесь не правятся. ' + (S.point.fiscal
     ? 'Ошибку в чеке исправляют в кассе: вкладка «Смена» → «Отменить чек» (будет чек возврата) и пробить чек заново.'
     : 'Ошибку исправляют в самом чеке: касса → «Смена» → «Исправить».');
-  ['cash', 'kaspi_qr', 'transfer', 'card'].forEach(function (id) { $(id).readOnly = isK; });
+  ['cash', 'kaspi_qr', 'card'].forEach(function (id) { $(id).readOnly = isK; });
   $('savebtn').textContent = isK ? 'Закрыть смену' : 'Сохранить отчёт';
   if (S.mode === 'import') mountImport();
   S.itemsOk = false;
@@ -410,7 +412,7 @@ function drawFav() {
   var isPos = S.mode === 'position';
   var box = $(isPos ? 'sfav' : 'tfav'); if (!box) return;
   var top = S.items.filter(function (m) { return m.rank; })
-    .sort(function (a, b) { return a.rank - b.rank; }).slice(0, 12);
+    .sort(function (a, b) { return a.rank - b.rank; }).slice(0, 24);   // 24 - как быстрая панель iikoFront
   box.innerHTML = '';
   if ($('sfavh')) $('sfavh').hidden = !(isPos && top.length);
   if (!top.length) return;
@@ -475,10 +477,11 @@ function drawRaw() {
   box.innerHTML = html;
 }
 
-var MONEY_FIELDS = ['cash', 'kaspi_qr', 'transfer', 'card', 'qr_statement', 'tr_statement', 'cash_open', 'cash_handed', 'cash_counted'];
+var MONEY_FIELDS = ['cash', 'kaspi_qr', 'card', 'qr_statement', 'tr_statement', 'cash_open', 'cash_handed', 'cash_counted'];
 function fillMoney(rep) {
   for (var i = 0; i < MONEY_FIELDS.length; i++) {
     var v = rep ? rep[MONEY_FIELDS[i]] : null;
+    if (rep && MONEY_FIELDS[i] === 'kaspi_qr' && num(rep.transfer)) v = kaspiOf(rep);   // 0075: старый отчёт с отдельным переводом
     $(MONEY_FIELDS[i]).value = numStr(v);
   }
   // Касса: поздние чеки дня и значения сверки, с которыми смену закрыли, — пока их не меняли,
@@ -892,7 +895,7 @@ function saveDraft() {
   if (!S.point || !S.ready) return;   // пока отчёт дня не загружен, в полях чужие (прошлые) значения
   try {
     var f = {};
-    ['shift_by','cash','kaspi_qr','transfer','card','qr_statement','tr_statement',
+    ['shift_by','cash','kaspi_qr','card','qr_statement','tr_statement',
      'cash_open','cash_handed','cash_counted','comment'].forEach(function (id) {
       var el = $(id); if (el) f[id] = el.value;
     });
@@ -913,6 +916,8 @@ function restoreDraft(serverEmpty, override) {
   if (!raw) return;
   try {
     var d = JSON.parse(raw), got = false;
+    // 0075: черновик до сборки 36 держал перевод отдельным полем - теперь это Kaspi
+    if (d.fields && num(d.fields.transfer)) d.fields.kaspi_qr = numStr(round2(num(d.fields.kaspi_qr) + num(d.fields.transfer)));
     for (var id in (d.fields || {})) {
       var el = $(id), v = d.fields[id];
       if (!el || el.readOnly || v === null || v === undefined || v === '') continue;
@@ -1270,8 +1275,8 @@ function saveRealization() {
 }
 
 function recalc() {
-  var cash = num($('cash').value), qr = num($('kaspi_qr').value), tr = num($('transfer').value);
-  var total = cash + qr + tr + num($('card').value);
+  var cash = num($('cash').value), qr = num($('kaspi_qr').value), hb = num($('card').value);   // hb - Народный (Halyk)
+  var total = cash + qr + hb;
   $('total').textContent = fmt(total) + ' ₸';
 
   var pod = 0, noReceipt = 0;
@@ -1302,17 +1307,17 @@ function recalc() {
     checks.push(['wait', 'Сверка с выписками не заполнена']);
   } else {
     var qAt = !!LK && qs === at.qr_statement, tAt = !!LK && ts === at.tr_statement;
-    var dq = qs === '' ? 0 : round2(qr - (qAt ? LK.kaspi : 0) - num(qs));
-    var dt = ts === '' ? 0 : round2(tr - (tAt ? LK.transfer : 0) - num(ts));
+    var dq = qs === '' ? 0 : round2(qr - (qAt ? LK.kaspi + LK.transfer : 0) - num(qs));
+    var dt = ts === '' ? 0 : round2(hb - (tAt ? LK.card : 0) - num(ts));
     // «На момент закрытия» — только если каждая внесённая выписка сверяется с закрытием; выписку, которую
     // поправили, программа сверяет со всем днём — тогда подпись вводила бы в заблуждение.
     var atTxt = (qAt || tAt) && (qs === '' || qAt) && (ts === '' || tAt) ? ' на момент закрытия' : '';
     if (dq === 0 && dt === 0) checks.push(['ok', 'Выручка сходится с выписками' + atTxt]);
-    else checks.push(['bad', 'Расхождение с выписками' + atTxt + ': Kaspi QR ' + fmt(dq) + ' ₸, переводы ' + fmt(dt) + ' ₸']);
+    else checks.push(['bad', 'Расхождение с выписками' + atTxt + ': ' + [dq ? 'Kaspi ' + fmt(dq) + ' ₸' : '', dt ? 'Народный ' + fmt(dt) + ' ₸' : ''].filter(Boolean).join(', ')]);
     // Повторное закрытие сверит выписку со всем днём — напоминаем внести её заново, если пришли поздние оплаты.
     var more = [];
-    if (qAt && LK.kaspi) more.push('Kaspi QR ' + fmt(LK.kaspi) + ' ₸');
-    if (tAt && LK.transfer) more.push('переводами ' + fmt(LK.transfer) + ' ₸');
+    if (qAt && LK.kaspi + LK.transfer) more.push('на Kaspi ' + fmt(LK.kaspi + LK.transfer) + ' ₸');
+    if (tAt && LK.card) more.push('на Народный ' + fmt(LK.card) + ' ₸');
     if (more.length) checks.push(['wait', 'После закрытия пришло ещё ' + more.join(', ') + ' — перед повторным закрытием внесите выписку заново']);
   }
   if (cc === '') checks.push(['wait', 'Касса не пересчитана']);
@@ -1366,8 +1371,8 @@ function recalc() {
 /* Отчёт для отправки: все числа — уже числа (пробелы и запятая разобраны), пустые выписки и
    пересчёт — null («не заполнено», а не ноль), пустые строки расходов, заборного листа и продаж
    не отправляются. Мусор в числе — ошибка с названием поля, а не 500 от сервера. */
-var MONEY_TITLES = { cash: 'Наличные', kaspi_qr: 'Kaspi QR', transfer: 'Перевод на счёт', card: 'Карта через терминал',
-  qr_statement: 'QR по выписке', tr_statement: 'Переводы по выписке', cash_open: 'Остаток на начало',
+var MONEY_TITLES = { cash: 'Наличные', kaspi_qr: 'Kaspi', card: 'Народный',
+  qr_statement: 'Kaspi по выписке', tr_statement: 'Народный по выписке', cash_open: 'Остаток на начало',
   cash_handed: 'Сдано / инкассация', cash_counted: 'Фактически пересчитано' };
 function buildReport(date, fields, expenses, takeout, sales) {
   var bad = null;
@@ -1379,7 +1384,7 @@ function buildReport(date, fields, expenses, takeout, sales) {
   var p = {
     date: date, shift_by: String(fields.shift_by || '').trim(), comment: fields.comment || '',
     cash: n(fields.cash, MONEY_TITLES.cash), kaspi_qr: n(fields.kaspi_qr, MONEY_TITLES.kaspi_qr),
-    transfer: n(fields.transfer, MONEY_TITLES.transfer), card: n(fields.card, MONEY_TITLES.card),
+    transfer: 0, card: n(fields.card, MONEY_TITLES.card),   // 0075: перевод - внутри Kaspi
     qr_statement: n(fields.qr_statement, MONEY_TITLES.qr_statement, true),
     tr_statement: n(fields.tr_statement, MONEY_TITLES.tr_statement, true),
     cash_open: n(fields.cash_open, MONEY_TITLES.cash_open), cash_handed: n(fields.cash_handed, MONEY_TITLES.cash_handed),
@@ -1444,7 +1449,7 @@ function saveReport() {
   if (S.mode === 'checks' && S.firstBy && S.firstSure) fields.shift_by = withFirstBy(fields.shift_by, S.firstBy);
   var b = buildReport(date, fields, S.expenses, S.takeout, S.sales);
   if (b.error) { say(b.error, true); return; }
-  var before = num($('cash').value) + num($('kaspi_qr').value) + num($('transfer').value) + num($('card').value);
+  var before = num($('cash').value) + num($('kaspi_qr').value) + num($('card').value);
   // Ответ привязан к этому входу: после выхода (и входа в другую точку или заново в эту) он не
   // трогает ни форму, ни черновик, ни кнопку — иначе суммы точки A легли бы в форму точки B,
   // черновик B был бы удалён, а на экране стояло бы ложное «Отчёт сохранён».
@@ -1549,7 +1554,7 @@ function markPeriod(per) {
 
 /* Всё, что пришло с сервера, выводится через esc(): названия позиций, расходы, комментарии
    и имена вводит точка, и разметка из них не должна исполняться на экране собственника. */
-var PAY_TITLES = { cash: 'наличные', kaspi_qr: 'Kaspi QR', transfer: 'перевод', card: 'карта' };
+var PAY_TITLES = { cash: 'наличные', kaspi_qr: 'Kaspi', transfer: 'Kaspi', card: 'Народный' };
 function hhmm(at) {
   var d = at ? new Date(at) : null;
   return d && !isNaN(d) ? d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
@@ -1728,7 +1733,7 @@ function loadDash() {
     if (seq !== S.dashSeq) return false;   // пока грузилось, выбрали другой период
     if (!r.ok) {
       $('derr').textContent = 'Сводка не обновилась: ' + (r.error || 'нет доступа') + (S.dash ? '. Ниже — данные прошлого запроса' : '');
-      if (!S.dash) $('dbody').innerHTML = '<tr><td colspan="10" class="empty">' + esc(r.error || 'нет доступа') + '</td></tr>';
+      if (!S.dash) $('dbody').innerHTML = '<tr><td colspan="9" class="empty">' + esc(r.error || 'нет доступа') + '</td></tr>';
       return false;
     }
     $('derr').textContent = '';
@@ -1792,7 +1797,7 @@ function loadDash() {
     var ch = r.channels || {};
     var chTotal = num(ch.cash) + num(ch.kaspi_qr) + num(ch.transfer) + num(ch.card);
     var chHtml = '';
-    [['Наличные', ch.cash], ['Kaspi QR', ch.kaspi_qr], ['Перевод на счёт', ch.transfer], ['Карта через терминал', ch.card]].forEach(function (c) {
+    [['Наличные', ch.cash], ['Kaspi', kaspiOf(ch)], ['Народный', ch.card]].forEach(function (c) {
       var share = chTotal ? Math.round(num(c[1]) / chTotal * 100) : 0;
       chHtml += '<div class="rrow"><span>' + c[0] + '</span><b>' + fmt(c[1]) + ' ₸ · ' + share + ' %</b></div>';
     });
@@ -1831,14 +1836,14 @@ function loadDash() {
       : '<div class="empty">Долгов нет</div>';
 
     var b = $('dbody'); b.innerHTML = '';
-    if (!rows.length) { b.innerHTML = '<tr><td colspan="10" class="empty">Отчётов за период нет</td></tr>'; return true; }
+    if (!rows.length) { b.innerHTML = '<tr><td colspan="9" class="empty">Отчётов за период нет</td></tr>'; return true; }
     for (var j = 0; j < rows.length; j++) {
       var y = rows[j];
       // Расхождения — на момент закрытия (closeView): чеки после закрытия — отдельной пометкой, не недостачей.
       // «QR 660» было непонятно (owner У1) — пишем, с чем не сошлось.
       var issues = [], cv = closeView(y);
-      if (num(cv.diffQr) !== 0) issues.push('Kaspi QR: расхождение с выпиской ' + fmt(Math.abs(cv.diffQr)) + ' ₸');
-      if (num(cv.diffTr) !== 0) issues.push('переводы: расхождение с выпиской ' + fmt(Math.abs(cv.diffTr)) + ' ₸');
+      if (num(cv.diffQr) !== 0) issues.push('Kaspi: расхождение с выпиской ' + fmt(Math.abs(cv.diffQr)) + ' ₸');
+      if (num(cv.diffTr) !== 0) issues.push('Народный: расхождение с выпиской ' + fmt(Math.abs(cv.diffTr)) + ' ₸');
       if (num(cv.diffCash) !== 0) issues.push(cashDiffText(cv.diffCash).toLowerCase());
       if (num(y.expenses_no_receipt) > 0) issues.push('без чека: ' + num(y.expenses_no_receipt));
       var idf = itemsDiff(y);   // 0066: как сверка на экране точки
@@ -1850,8 +1855,8 @@ function loadDash() {
       trr.style.cursor = 'pointer';
       trr.dataset.key = y.point_id + '|' + y.report_date;
       trr.innerHTML = '<td>' + esc(dmy(y.report_date)) + '</td><td>' + esc(y.point_name) + '</td>' +
-        '<td class="n">' + fmt(y.cash) + '</td><td class="n">' + fmt(y.kaspi_qr) + '</td>' +
-        '<td class="n">' + fmt(y.transfer) + '</td><td class="n">' + fmt(y.card) + '</td><td class="n b">' + fmt(y.revenue_total) + '</td>' +
+        '<td class="n">' + fmt(y.cash) + '</td><td class="n">' + fmt(kaspiOf(y)) + '</td>' +
+        '<td class="n">' + fmt(y.card) + '</td><td class="n b">' + fmt(y.revenue_total) + '</td>' +
         '<td class="n">' + fmt(y.cash_handed) + '</td><td class="n">' + fmt(y.podotchet) + '</td>' +
         // У незакрытой смены сверки и пересчёта ещё нет по определению — «нет сверки» там шум.
         '<td>' + (open ? '<span class="pill warn">смена не закрыта</span>'
@@ -1876,16 +1881,16 @@ function toggleReportDetail(tr, row, note) {
 
   var dtr = document.createElement('tr');
   dtr.className = 'detail-row';
-  dtr.innerHTML = '<td colspan="10" style="background:#F7F9FC;padding:14px 16px">Загружаю отчёт…</td>';
+  dtr.innerHTML = '<td colspan="9" style="background:#F7F9FC;padding:14px 16px">Загружаю отчёт…</td>';
   tr.parentNode.insertBefore(dtr, tr.nextSibling);
 
   var H = function (t) { return '<b style="font-size:12px;text-transform:uppercase;color:var(--muted)">' + t + '</b>'; };
   post('get_report', { pin: S.pin, point_id: row.point_id, date: row.report_date }).then(function (d) {
     if (!d.ok) {
-      dtr.innerHTML = '<td colspan="10" style="padding:14px 16px;color:var(--bad)">Не удалось загрузить отчёт: ' + esc(d.error || 'ошибка сервера') + '</td>';
+      dtr.innerHTML = '<td colspan="9" style="padding:14px 16px;color:var(--bad)">Не удалось загрузить отчёт: ' + esc(d.error || 'ошибка сервера') + '</td>';
       return;
     }
-    var html = '<td colspan="10" style="background:#F7F9FC;padding:14px 16px">';
+    var html = '<td colspan="9" style="background:#F7F9FC;padding:14px 16px">';
     if (note) html += '<div class="msg" style="text-align:left;margin:0 0 12px">' + esc(note) + '</div>';
     var sl = d.sales || [], tk = d.takeout || [], ex = d.expenses || [], vl = d.voids || [];
 
@@ -1959,7 +1964,7 @@ function toggleReportDetail(tr, row, note) {
       html += '<div class="hint" style="margin:2px 0 4px">Сверка и касса — на момент закрытия смены' +
         (src.closed_at ? ' ' + esc(whenShort(src.closed_at, src.report_date)) : '') + ': чеки после закрытия в них не входят.</div>';
     }
-    // Сверка с выписками словами (owner У1): «Kaspi QR: по чекам X, по выписке Y — расхождение Z» вместо «QR 660».
+    // Сверка с выписками словами (owner У1): «Kaspi: по чекам X, по выписке Y — расхождение Z» вместо «QR 660».
     var stLine = function (title, sum, st, diff) {
       if (!num(sum) && (st === null || st === undefined)) return '';
       var noSt = st === null || st === undefined;
@@ -1969,8 +1974,8 @@ function toggleReportDetail(tr, row, note) {
           : num(diff) ? '<b style="color:var(--bad)">расхождение ' + fmt(Math.abs(diff)) + ' ₸</b>'
           : '<b style="color:var(--ok)">сходится</b>') + '</div>';
     };
-    html += stLine('Kaspi QR', cv.kaspi, src.qr_statement, cv.diffQr);
-    html += stLine('Переводы', cv.transfer, src.tr_statement, cv.diffTr);
+    html += stLine('Kaspi', cv.kaspi, src.qr_statement, cv.diffQr);
+    html += stLine('Народный', cv.card, src.tr_statement, cv.diffTr);
     // 0066: позиции (заборный лист) против выручки - как сверка на экране точки
     var idf = itemsDiff(src);
     if (idf.d) {
@@ -2015,7 +2020,7 @@ function toggleReportDetail(tr, row, note) {
     var rb = dtr.querySelector('[data-act="reopen"]');
     if (rb) rb.onclick = function () { reopenShift(row, rb, dtr.querySelector('[data-msg="reopen"]')); };
   }).catch(function () {
-    dtr.innerHTML = '<td colspan="10" style="padding:14px 16px;color:var(--bad)">Не удалось показать отчёт</td>';
+    dtr.innerHTML = '<td colspan="9" style="padding:14px 16px;color:var(--bad)">Не удалось показать отчёт</td>';
   });
 }
 
@@ -2059,8 +2064,8 @@ function reopenShift(row, btn, msg) {
 function exportCsv() {
   if (!S.dash || !S.dash.rows) return;
   var rows = S.dash.rows;
-  var head = ['Дата', 'Точка', 'Наличные', 'Kaspi QR', 'Перевод', 'Карта', 'Итого', 'Сдано', 'Расходы из кассы',
-    'Расх. QR', 'Расх. перевод', 'Касса: недостача (+) / излишек (−)', 'Чеков после закрытия', 'Чеки после закрытия, ₸',
+  var head = ['Дата', 'Точка', 'Наличные', 'Kaspi', 'Народный', 'Итого', 'Сдано', 'Расходы из кассы',
+    'Расх. Kaspi', 'Расх. Народный', 'Касса: недостача (+) / излишек (−)', 'Чеков после закрытия', 'Чеки после закрытия, ₸',
     'Отчёт исправлен'];
   // Расхождения — на момент закрытия смены, как на экране (closeView); суммы по каналам — весь день.
   // Точка с запятой — разделитель колонок для русского Excel: в названиях и тексте её заменяем запятой.
@@ -2075,7 +2080,7 @@ function exportCsv() {
   var lines = [head.join(';')];
   for (var i = 0; i < rows.length; i++) {
     var x = rows[i], cv = closeView(x);
-    lines.push([dmy(x.report_date), x.point_name, x.cash, x.kaspi_qr, x.transfer, x.card, x.revenue_total,
+    lines.push([dmy(x.report_date), x.point_name, x.cash, kaspiOf(x), x.card, x.revenue_total,
       x.cash_handed, x.podotchet, cv.diffQr, cv.diffTr, cv.diffCash,
       cv.late ? cv.late.n : '', cv.late ? cv.late.sum : '', x.edited_at ? dayTime(x.edited_at) : ''].map(cell).join(';'));
   }
@@ -2130,7 +2135,7 @@ window.addEventListener('DOMContentLoaded', function () {
     }
   })();
   $('dcsv').onclick = exportCsv;
-  var ids = ['cash', 'kaspi_qr', 'transfer', 'card', 'qr_statement', 'tr_statement', 'cash_open', 'cash_handed', 'cash_counted'];
+  var ids = ['cash', 'kaspi_qr', 'card', 'qr_statement', 'tr_statement', 'cash_open', 'cash_handed', 'cash_counted'];
   for (var i = 0; i < ids.length; i++) {
     $(ids[i]).oninput = recalc;
     // Enter — к следующему изменяемому полю денег (у кассы суммы по каналам только для чтения), с последнего — в комментарий.
