@@ -394,7 +394,9 @@ create table if not exists tandem.order_menu (
 create table if not exists tandem.order_plan (
   for_date date not null,
   item_code text not null,
-  fact_qty numeric
+  fact_qty numeric,
+  take_qty numeric,
+  used_qty numeric
 );
 
 create table if not exists tandem.orders (
@@ -683,6 +685,7 @@ alter table tandem.order_menu add constraint order_menu_title_ru_check CHECK ((b
 alter table tandem.order_menu add constraint order_menu_unit_label_check CHECK ((unit_label = ANY (ARRAY['кг'::text, 'шт'::text, 'сет'::text])));
 alter table tandem.order_plan add constraint order_plan_fact_qty_check CHECK ((fact_qty >= (0)::numeric));
 alter table tandem.order_plan add constraint order_plan_pkey PRIMARY KEY (for_date, item_code);
+alter table tandem.order_plan add constraint order_plan_take_qty_check CHECK ((take_qty >= (0)::numeric));
 alter table tandem.orders add constraint orders_pkey PRIMARY KEY (id);
 alter table tandem.orders add constraint orders_point_id_for_date_key UNIQUE (point_id, for_date);
 alter table tandem.pin_failures add constraint pin_failures_pkey PRIMARY KEY (id);
@@ -6671,7 +6674,8 @@ begin
   if action = 'stock_orders_report' then
     if not tandem.office_can(v_user.role, 'doc:transfer', 'view') then
       return tandem.err('forbidden', 'Нет права смотреть заявки'); end if;
-    return tandem.orders_report(coalesce(nullif(payload->>'for_date','')::date, tandem.local_now()::date + 1));
+    return tandem.orders_report(coalesce(nullif(payload->>'for_date','')::date, tandem.local_now()::date + 1),   /* 0076 */
+                                case when tandem.user_store_ok(v_user.id, v_store) then v_store end);
   end if;
   if action = 'stock_orders_fact_save' then
     if not tandem.office_can(v_user.role, 'doc:production', 'edit') then
@@ -6697,13 +6701,39 @@ begin
                 else (x->>'fact')::numeric <> trunc((x->>'fact')::numeric) end;
     if v_bad is not null then
       return tandem.err('validation', 'Штучные позиции — выпуск только целым числом: ' || v_bad); end if;
-    delete from tandem.order_plan p using jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x
-     where p.for_date = v_d1 and p.item_code = x->>'item_code' and nullif(x->>'fact', '') is null;
-    insert into tandem.order_plan (for_date, item_code, fact_qty)
-      select v_d1, x->>'item_code', (x->>'fact')::numeric from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x
-       where nullif(x->>'fact', '') is not null
-      on conflict (for_date, item_code) do update set fact_qty = excluded.fact_qty;
-    return tandem.orders_report(v_d1);
+    -- 0076: «со склада» - сколько заявленного закрыть готовым с кухни. Пусто - программа считает сама. Нет ключа take
+    -- (старый экран) или fact - это поле не трогаем; строка плана живёт, пока в ней есть хоть одно значение.
+    if not tandem.user_store_ok(v_user.id, v_store) then v_store := null; end if;
+    if exists (select 1 from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x
+                where coalesce(x->>'take', '') <> '' and x->>'take' !~ '^[0-9]+([.][0-9]+)?$') then
+      return tandem.err('validation', '«Со склада» — число не меньше нуля'); end if;
+    select string_agg(i.name, ', ' order by i.name) into v_bad
+      from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x join tandem.items i on i.code = x->>'item_code'
+     where i.unit_id in ('шт', 'порц')
+       and case when nullif(x->>'take', '') is null then false
+                else (x->>'take')::numeric <> trunc((x->>'take')::numeric) end;
+    if v_bad is not null then
+      return tandem.err('validation', 'Штучные позиции — со склада только целым числом: ' || v_bad); end if;
+    select string_agg(i.name || case when (x->>'take')::numeric > c.qty
+                                     then ' — заявлено ' || trim_scale(c.qty) else ' — на складе кухни ' || trim_scale(c.stock) end, '; ' order by i.name) into v_bad
+      from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x
+      join tandem.order_plan_calc(v_d1, coalesce(v_store, nullif((select value from tandem.settings
+             where key = case when coalesce(v_user.training, false) then 'training_orders_store_id' else 'orders_store_id' end), '')::uuid),
+             coalesce(v_user.training, false)) c on c.item_code = x->>'item_code'
+      join tandem.items i on i.code = c.item_code
+     where case when nullif(x->>'take', '') is null then false else (x->>'take')::numeric > least(c.qty, c.stock) end;
+    if v_bad is not null then
+      return tandem.err('validation', 'Со склада — не больше заявки и остатка: ' || v_bad
+        || '. Заморозили больше, чем видит программа, — сначала проведите акт производства на эту партию'); end if;
+    insert into tandem.order_plan (for_date, item_code)
+      select v_d1, x->>'item_code' from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x on conflict (for_date, item_code) do nothing;
+    update tandem.order_plan p
+       set fact_qty = case when x ? 'fact' or not x ? 'take' then nullif(x->>'fact', '')::numeric else p.fact_qty end,
+           take_qty = case when x ? 'take' then nullif(x->>'take', '')::numeric else p.take_qty end
+      from jsonb_array_elements(coalesce(payload->'rows', '[]'::jsonb)) x
+     where p.for_date = v_d1 and p.item_code = x->>'item_code';
+    delete from tandem.order_plan where for_date = v_d1 and fact_qty is null and take_qty is null and used_qty is null;
+    return tandem.orders_report(v_d1, v_store);
   end if;
   if action = 'stock_orders_docs_save' then
     if not (tandem.office_can(v_user.role, 'doc:production', 'edit') and tandem.office_can(v_user.role, 'doc:transfer', 'edit')) then
@@ -7883,6 +7913,31 @@ AS $function$
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION tandem.order_plan_calc(p_for_date date, p_store uuid, p_training boolean)
+ RETURNS TABLE(item_code text, qty numeric, stock numeric, take numeric, bake numeric, fact numeric, take_set numeric)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  with o as (
+    select l.item_code, sum(l.qty) as qty
+      from tandem.order_lines l join tandem.orders o on o.id = l.order_id join tandem.points p on p.id = o.point_id
+     where o.for_date = p_for_date and p.training = p_training group by l.item_code
+  ), s as (
+    select o.item_code, o.qty, i.unit_id in ('шт', 'порц') as whole, pl.fact_qty, pl.take_qty, pl.used_qty,
+           case when p_store is null then 0 else tandem.order_stock(p_store, o.item_code, p_for_date) end as stock
+      from o join tandem.items i on i.code = o.item_code
+      left join tandem.order_plan pl on pl.for_date = p_for_date and pl.item_code = o.item_code
+  ), k as (
+    select s.*, case when tandem.order_locked(p_for_date) then coalesce(s.used_qty, 0)
+                     else least(s.qty, s.stock, coalesce(s.take_qty, s.stock)) end as t0 from s
+  ), m as (
+    select k.*, case when k.whole then floor(k.t0) else trunc(k.t0, 3) end as take from k
+  )
+  select m.item_code, m.qty, m.stock, m.take, m.qty - m.take, m.fact_qty, m.take_qty from m
+$function$
+;
+
 CREATE OR REPLACE FUNCTION tandem.order_save(p_point text, payload jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -7941,6 +7996,24 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION tandem.order_stock(p_store uuid, p_item text, p_for_date date)
+ RETURNS numeric
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select greatest(0,
+    coalesce((select sb.qty from tandem.stock_balances sb where sb.store_id = p_store and sb.item_code = p_item), 0)
+    - coalesce((select sum(greatest(0, x.net)) from (
+        select sum(case when d.doc_type = 'transfer' then l.qty else -l.qty end) as net
+          from tandem.documents d join tandem.document_lines l on l.document_id = d.id and l.line_kind = 'item'
+         where d.source_kind = 'orders' and d.status = 'draft' and d.doc_type in ('transfer', 'production')
+           and d.store_from = p_store and l.item_code = p_item
+           and d.source_id not like '%/clients-%' and split_part(d.source_id, '/', 1) <> p_for_date::text
+         group by split_part(d.source_id, '/', 1)) x), 0))
+$function$
+;
+
 CREATE OR REPLACE FUNCTION tandem.orders_make_docs(p_for_date date, p_user tandem.users, p_force boolean DEFAULT false, p_store uuid DEFAULT NULL::uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -7974,31 +8047,41 @@ begin
   if v_bad is not null then
     return tandem.err('validation', 'Штучные позиции — выпуск только целым числом, исправьте выпуск: ' || v_bad); end if;
 
+  -- 0076: готовое со склада кухни закрывает заявку первым; made - выпуск (в акт), ship - сколько уедет на точки
+  create temp table if not exists _ord_plan (item_code text, qty numeric, take numeric, made numeric, ship numeric) on commit drop;
+  truncate _ord_plan;
+  insert into _ord_plan
+    select c.item_code, c.qty, c.take, coalesce(c.fact, c.bake), least(c.qty, c.take + coalesce(c.fact, c.bake))
+      from tandem.order_plan_calc(p_for_date, v_store, v_tr) c;
+  if not tandem.order_locked(p_for_date) then
+    insert into tandem.order_plan (for_date, item_code, used_qty) select p_for_date, p.item_code, p.take from _ord_plan p
+      on conflict (for_date, item_code) do update set used_qty = excluded.used_qty;
+  end if;
+
   create temp table if not exists _ord_alloc (point_id text, item_code text, qty numeric) on commit drop;
   truncate _ord_alloc;
   insert into _ord_alloc
   with b as (
-    select o.point_id, l.item_code, l.qty, pl.fact_qty, i.unit_id in ('шт', 'порц') as whole,
-           sum(l.qty) over (partition by l.item_code) as total
+    select o.point_id, l.item_code, l.qty, i.unit_id in ('шт', 'порц') as whole, p.qty as total, p.ship
       from tandem.order_lines l join tandem.orders o on o.id = l.order_id
       join tandem.points tp on tp.id = o.point_id
       join tandem.items i on i.code = l.item_code
-      left join tandem.order_plan pl on pl.for_date = p_for_date and pl.item_code = l.item_code
+      join _ord_plan p on p.item_code = l.item_code
      where o.for_date = p_for_date and tp.training = v_tr
   ), e as (
-    select *, case when fact_qty is null then qty else qty * fact_qty / total end as exact from b
+    select *, case when ship = total then qty else qty * ship / total end as exact from b
   ), f as (
-    -- База: заявка как есть, если выпуск не отмечен; иначе доля выпуска — у штучных целая часть, у весовых
-    -- с точностью 0,001 вниз. Остаток выпуска раздаётся ниже шагом 1 или 0,001 тем, у кого отброшенная
-    -- часть больше, — сумма по точкам равна выпуску (у весовых прежде терялось до 0,001 на точку).
-    select *, case when fact_qty is null then round(exact, 3)
+    -- База: заявка как есть, если её хватает закрыть; иначе доля того, что есть, - у штучных целая часть, у весовых
+    -- с точностью 0,001 вниз. Остаток раздаётся ниже шагом 1 или 0,001 тем, у кого отброшенная часть больше, -
+    -- сумма по точкам равна отгрузке (у весовых прежде терялось до 0,001 на точку).
+    select *, case when ship = total then round(exact, 3)
                    when whole then floor(exact)
                    else trunc(exact, 3) end as base from e
   ), r as (
     select *, row_number() over (partition by item_code order by exact - base desc, point_id) as rn,
-           case when fact_qty is null then 0
-                when whole then fact_qty - sum(base) over (partition by item_code)
-                else round((fact_qty - sum(base) over (partition by item_code)) * 1000) end as rest
+           case when ship = total then 0
+                when whole then ship - sum(base) over (partition by item_code)
+                else round((ship - sum(base) over (partition by item_code)) * 1000) end as rest
       from f
   )
   select point_id, item_code, base + case when rn <= rest then case when whole then 1 else 0.001 end else 0 end from r;
@@ -8009,9 +8092,8 @@ begin
   perform set_config('tandem.orders_docs', '1', true);
 
   if not exists (select 1 from tandem.documents where source_kind = 'orders' and source_id = p_for_date::text || '/production') then
-    select coalesce(jsonb_agg(jsonb_build_object('item_code', x.item_code, 'qty', x.q)), '[]'::jsonb) into v_lines
-      from (select a.item_code, sum(a.qty) q from _ord_alloc a
-             where tandem.active_chart(a.item_code, p_for_date) is not null group by a.item_code) x where x.q > 0;
+    select coalesce(jsonb_agg(jsonb_build_object('item_code', p.item_code, 'qty', p.made)), '[]'::jsonb) into v_lines
+      from _ord_plan p where p.made > 0 and tandem.active_chart(p.item_code, p_for_date) is not null;
     if jsonb_array_length(v_lines) > 0 then
       v_r := tandem.office_stock('doc_save', jsonb_build_object('doc_type', 'production', 'doc_date', p_for_date,
                'store_from', v_store, 'comment', 'План выпечки на ' || to_char(p_for_date, 'DD.MM.YYYY'), 'lines', v_lines), p_user);
@@ -8046,28 +8128,29 @@ begin
 end $function$
 ;
 
-CREATE OR REPLACE FUNCTION tandem.orders_report(p_for_date date)
+CREATE OR REPLACE FUNCTION tandem.orders_report(p_for_date date, p_store uuid DEFAULT NULL::uuid)
  RETURNS jsonb
  LANGUAGE sql
  STABLE
  SET search_path TO 'tandem', 'public'
 AS $function$
-  with me as (select coalesce((tandem.office_session(nullif(current_setting('tandem.token', true), ''))).training, false) as tr)
+  with tr as (select coalesce((tandem.office_session(nullif(current_setting('tandem.token', true), ''))).training, false) as tr),
+  me as (select tr.tr, (select value from tandem.settings where key = case when tr.tr then 'training_orders_store_id' else 'orders_store_id' end) as store from tr)
   select jsonb_build_object('ok', true, 'for_date', p_for_date, 'open', tandem.order_open(p_for_date), 'locked', tandem.order_locked(p_for_date),
     'cutoff', coalesce((select value from tandem.settings where key = 'orders_cutoff'), '20:00'),
-    'store_id', (select value from tandem.settings where key = case when me.tr then 'training_orders_store_id' else 'orders_store_id' end),
+    'store_id', me.store,
     'orders', (select coalesce(jsonb_agg(jsonb_build_object('point_id', o.point_id, 'point_name', p.name, 'sent_by', o.sent_by,
         'comment', o.comment, 'updated_at', o.updated_at, 'has_store', p.default_store_id is not null,
         'lines', (select count(*) from tandem.order_lines l where l.order_id = o.id)) order by p.sort_order), '[]'::jsonb)
       from tandem.orders o join tandem.points p on p.id = o.point_id where o.for_date = p_for_date and p.training = me.tr),
-    'plan', (select coalesce(jsonb_agg(jsonb_build_object('item_code', x.item_code, 'name', i.name, 'unit', i.unit_id, 'qty', x.q,
-        'fact', pl.fact_qty, 'has_chart', tandem.active_chart(x.item_code, p_for_date) is not null, 'by_point', x.byp) order by i.name), '[]'::jsonb)
-      from (select l.item_code, sum(l.qty) q, jsonb_object_agg(o.point_id, l.qty) byp
-              from tandem.order_lines l join tandem.orders o on o.id = l.order_id
-              join tandem.points p on p.id = o.point_id
-             where o.for_date = p_for_date and p.training = me.tr group by l.item_code) x
-      join tandem.items i on i.code = x.item_code
-      left join tandem.order_plan pl on pl.for_date = p_for_date and pl.item_code = x.item_code),
+    'plan', (select coalesce(jsonb_agg(jsonb_build_object('item_code', c.item_code, 'name', i.name, 'unit', i.unit_id, 'qty', c.qty,
+        'stock', c.stock, 'take', c.take, 'take_set', c.take_set, 'bake', c.bake,
+        'fact', c.fact, 'has_chart', tandem.active_chart(c.item_code, p_for_date) is not null,
+        'by_point', (select jsonb_object_agg(o.point_id, l.qty) from tandem.order_lines l join tandem.orders o on o.id = l.order_id
+                       join tandem.points p on p.id = o.point_id
+                      where o.for_date = p_for_date and p.training = me.tr and l.item_code = c.item_code)) order by i.name), '[]'::jsonb)
+      from tandem.order_plan_calc(p_for_date, coalesce(p_store, nullif(me.store, '')::uuid), me.tr) c
+      join tandem.items i on i.code = c.item_code),
     'docs', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'number', d.number, 'doc_type', d.doc_type, 'status', d.status,
         'source_id', d.source_id) order by d.doc_type, d.number), '[]'::jsonb)
       from tandem.documents d where d.source_kind = 'orders' and d.source_id like p_for_date::text || '/%'
