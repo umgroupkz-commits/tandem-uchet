@@ -101,4 +101,5 @@ td button.link.cell{padding:0;font:inherit;text-align:left;text-decoration:under
 .ustores{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .ustores label.chk{margin:4px 0;font-size:14px}.ustores.off{opacity:.5}
 /* Печать сводного плана выпечки: только таблица, без меню и кнопок. */
-@media print{.top,#menu,.tabs,.tools,.actions,details,button,nav,.noprint{display:none!important}body,.card{background:#fff;box-shadow:none}}
+.printonly{display:none}
+@media print{.printonly{display:inline!important}.top,#menu,.tabs,.tools,.actions,details,button,nav,.noprint{display:none!important}body,.card{background:#fff;box-shadow:none}}

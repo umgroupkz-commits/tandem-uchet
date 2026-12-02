@@ -1207,6 +1207,119 @@ SECTIONS.orders = async (ctx) => {
   }
 };
 
+// 0076: заморозка - готовое, что уже лежит на складе кухни, закрывает заявки первым, в акт производства идёт только
+// нехватка. Выпекли больше заявленного - лишнее остаётся на кухне, а не уезжает на точки.
+SECTIONS.zamorozka = async (ctx) => {
+  const t = ctx.token;
+  const pin = process.env.TANDEM_OWNER_PIN || "";
+  if (!pin) { console.log("  пропуск: нужен TANDEM_OWNER_PIN (заявка подаётся кодом)"); return; }
+  const near = (a, b, e = 0.0005) => Math.abs(Number(a) - Number(b)) < e;
+  // Три дня без настоящих заявок: создание документов берёт все заявки дня, чужие тест не задевает.
+  const days = [];
+  for (let k = 2; k <= 9 && days.length < 3; k++) {
+    const c = new Date(Date.now() + 5 * 3600e3 + k * 86400e3).toISOString().slice(0, 10);
+    const x = await call("office_stock_orders_report", { token: t, for_date: c });
+    if (x.ok && !x.locked && !(x.docs || []).length && !(x.plan || []).length) days.push(c);
+  }
+  if (days.length < 3) { console.log("  пропуск: нет трёх дней без заявок"); return; }
+  const [d1, d2, d3] = days;
+  let r = await call("office_store_save", { token: t, name: "ZZ_TEST_кухня заморозки" }); const K = r.id;
+  r = await call("office_store_save", { token: t, name: "ZZ_TEST_склад точки заморозки", point_id: "zz_test", is_default: true }); const P = r.id;
+  r = await call("office_store_save", { token: t, name: "ZZ_TEST_склад кассы заморозки", point_id: "zz_kassa", is_default: true }); const Q = r.id;
+  r = await call("office_counteragent_save", { token: t, name: "ZZ_TEST_поставщик заморозки", kind: "supplier" }); const SUP = r.id;
+  const muka = (await call("office_item_save", { token: t, name: "ZZ_TEST_з мука", item_type: "goods", unit_id: "кг" })).code;
+  const dish = async (name) => {
+    const code = (await call("office_item_save", { token: t, name, item_type: "dish", unit_id: "шт", for_sale: true, price: 200 })).code;
+    await call("office_chart_save", { token: t, code, date_from: "2020-01-01", output_amount: 1, lines: [{ ingredient_code: muka, brutto: 0.1, netto: 0.1, output: 0.1 }] });
+    return code;
+  };
+  const pir = await dish("ZZ_TEST_з пирожок"), bul = await dish("ZZ_TEST_з булочка"), tart = await dish("ZZ_TEST_з тарталетка"), pon = await dish("ZZ_TEST_з пончик");
+  r = await call("office_doc_save", { token: t, doc_type: "invoice_in", doc_date: "2024-02-01", store_to: K, counteragent_id: SUP, lines: [{ item_code: muka, qty: 50, price: 100 }] });
+  await call("office_doc_post", { token: t, id: r.id });
+  const bal = async (store, code) => { const b = await call("office_stock_balances", { token: t, store_id: store, only_nonzero: false });
+    const row = (b.rows || []).find((x) => x.item_code === code); return row ? Number(row.qty) : 0; };
+  // Партия в морозилку - обычный акт производства на кухне.
+  r = await call("office_doc_save", { token: t, doc_type: "production", doc_date: "2024-02-02", store_from: K, lines: [{ item_code: pir, qty: 12 }, { item_code: bul, qty: 20 }, { item_code: pon, qty: 2 }] });
+  r = await call("office_doc_post", { token: t, id: r.id });
+  check("заморозка: подготовка - на кухне 12 пирожков, 20 булочек, 2 пончика, муки 46,6", r.ok && near(await bal(K, pir), 12) && near(await bal(K, bul), 20)
+    && near(await bal(K, pon), 2) && near(await bal(K, muka), 46.6), r);
+
+  const O = (point, for_date, lines) => call("order_save", { pin, point_id: point, for_date, sent_by: "ZZ_TEST", lines });
+  const rep = async (day) => { const x = await call("office_stock_orders_report", { token: t, for_date: day, store_id: K }); return { ...x, row: (c) => (x.plan || []).find((p) => p.item_code === c) || {} }; };
+  const save = (day, rows) => call("office_stock_orders_fact_save", { token: t, for_date: day, store_id: K, rows });
+  await O("zz_test", d1, [{ item_code: pir, qty: 10 }, { item_code: bul, qty: 4 }, { item_code: tart, qty: 5 }, { item_code: pon, qty: 6 }]);
+  r = await O("zz_kassa", d1, [{ item_code: pir, qty: 5 }, { item_code: bul, qty: 2 }, { item_code: pon, qty: 4 }]);
+  let x = await rep(d1);
+  check("заморозка: план - пирожков заявлено 15, на кухне 12, испечь 3", r.ok && near(x.row(pir).stock, 12) && near(x.row(pir).take, 12) && near(x.row(pir).bake, 3), x.row(pir));
+  check("заморозка: булочек хватает - испечь 0", near(x.row(bul).stock, 20) && near(x.row(bul).take, 6) && near(x.row(bul).bake, 0), x.row(bul));
+  check("заморозка: чего на кухне нет - испечь всё", near(x.row(tart).stock, 0) && near(x.row(tart).take, 0) && near(x.row(tart).bake, 5), x.row(tart));
+
+  // «Со склада» можно уменьшить руками; больше остатка или заявки - нельзя; пусто - снова само.
+  r = await save(d1, [{ item_code: pir, take: 7 }]); x = await rep(d1);
+  check("заморозка: взять со склада 7 - испечь 8", r.ok && near(x.row(pir).take, 7) && near(x.row(pir).bake, 8), { r: r.message, row: x.row(pir) });
+  r = await save(d1, [{ item_code: pir, take: 13 }]);
+  check("заморозка: со склада больше остатка - отказ с остатком", r.ok === false && r.error === "validation" && /12/.test(r.message || ""), r);
+  r = await save(d1, [{ item_code: bul, take: 7 }]);
+  check("заморозка: со склада больше заявленного - отказ", r.ok === false && r.error === "validation", r);
+  r = await save(d1, [{ item_code: pir, take: 1.5 }]);
+  check("заморозка: полтора пирожка со склада - отказ", r.ok === false && /цел/.test(r.message || ""), r);
+  r = await save(d1, [{ item_code: pir, take: "" }]); x = await rep(d1);
+  check("заморозка: поле очистили - снова считает само", r.ok && near(x.row(pir).take, 12) && near(x.row(pir).bake, 3), x.row(pir));
+  r = await save(d1, [{ item_code: tart, fact: 8, take: "" }, { item_code: pon, fact: 5 }]); x = await rep(d1);
+  check("заморозка: выпуск сохраняется отдельно от «со склада»", r.ok && near(x.row(tart).fact, 8) && near(x.row(pon).fact, 5) && near(x.row(pon).take, 2), { tart: x.row(tart), pon: x.row(pon) });
+
+  r = await call("office_stock_orders_docs_save", { token: t, for_date: d1, force: true, store_id: K });
+  check("заморозка: созданы акт и два перемещения", r.ok && r.made === 3, r);
+  x = await rep(d1);
+  const doc = async (id) => { const z = (await call("office_doc_get", { token: t, id })).doc; return (c) => Number(((z.lines || []).find((l) => l.item_code === c) || {}).qty || 0); };
+  const idOf = (tail) => (x.docs.find((y) => y.source_id.endsWith(tail)) || {}).id;
+  const A = await doc(idOf("/production")), TP = await doc(idOf("/zz_test")), TQ = await doc(idOf("/zz_kassa"));
+  check("заморозка: в акте только нехватка и выпуск - пирожков 3, тарталеток 8, пончиков 5, булочек нет", near(A(pir), 3) && near(A(tart), 8) && near(A(pon), 5) && near(A(bul), 0),
+    { pir: A(pir), tart: A(tart), pon: A(pon), bul: A(bul) });
+  check("заморозка: точкам - заявленное целиком: пирожки 10 и 5, булочки 4 и 2", near(TP(pir), 10) && near(TQ(pir), 5) && near(TP(bul), 4) && near(TQ(bul), 2), { p: TP(pir), q: TQ(pir) });
+  check("заморозка: выпекли больше заявки (8 на 5) - точке уезжает 5", near(TP(tart), 5), TP(tart));
+  check("заморозка: выпекли меньше (2 было + 5 из 10) - 7 пончиков делятся 4 и 3", near(TP(pon), 4) && near(TQ(pon), 3), { p: TP(pon), q: TQ(pon) });
+  r = await call("office_doc_post", { token: t, id: idOf("/production") });
+  check("заморозка: акт проведён - мука списана только на 16 штук (46,6 − 1,6)", r.ok && near(await bal(K, muka), 45), { r: r.message, muka: await bal(K, muka) });
+  const p1 = await call("office_doc_post", { token: t, id: idOf("/zz_test") }), p2 = await call("office_doc_post", { token: t, id: idOf("/zz_kassa") });
+  check("заморозка: отгрузили - на кухне пирожков 0, булочек 14, тарталеток 3 (лишнее осталось)", p1.ok && p2.ok && near(await bal(K, pir), 0) && near(await bal(K, bul), 14) && near(await bal(K, tart), 3),
+    { p1: p1.message, p2: p2.message, pir: await bal(K, pir), bul: await bal(K, bul), tart: await bal(K, tart) });
+  x = await rep(d1);
+  check("заморозка: план дня помнит, что взяли со склада, хотя остаток уже ноль", x.locked && near(x.row(pir).take, 12) && near(x.row(pir).bake, 3), x.row(pir));
+  r = await call("office_stock_orders_docs_save", { token: t, for_date: d1, force: true, store_id: K });
+  check("заморозка: повторное создание ничего не добавляет", r.ok && r.made === 0, r);
+
+  // Всё из морозилки: акта нет, перемещения проводятся сразу, повтор акта не создаёт.
+  await O("zz_test", d2, [{ item_code: bul, qty: 9 }]); await O("zz_kassa", d2, [{ item_code: bul, qty: 5 }]);
+  r = await call("office_stock_orders_docs_save", { token: t, for_date: d2, force: true, store_id: K });
+  x = await rep(d2);
+  check("заморозка: всё есть на кухне - два перемещения, акта производства нет", r.ok && r.made === 2 && !x.docs.some((y) => y.doc_type === "production"), { r, docs: x.docs });
+  await O("zz_test", d3, [{ item_code: bul, qty: 3 }]);
+  const y3 = await rep(d3);
+  check("заморозка: обещанное другому дню не считается свободным - испечь 3", near(y3.row(bul).stock, 0) && near(y3.row(bul).bake, 3), y3.row(bul));
+  const q1 = await call("office_doc_post", { token: t, id: idOf("/zz_test") }), q2 = await call("office_doc_post", { token: t, id: idOf("/zz_kassa") });
+  check("заморозка: перемещения проведены без акта, мука не тронута", q1.ok && q2.ok && near(await bal(K, bul), 0) && near(await bal(K, muka), 45), { q1: q1.message, q2: q2.message, bul: await bal(K, bul) });
+  r = await call("office_stock_orders_docs_save", { token: t, for_date: d2, force: true, store_id: K });
+  check("заморозка: склад опустел, но повтор не создаёт лишний акт", r.ok && r.made === 0, r);
+
+  // Весовое и покупное: 1,25 кг вареников из морозилки + выпуск 0,3 кг на заявки 0,7 и 1,1 кг; сока на кухне 5, просят 8.
+  const ves = (await call("office_item_save", { token: t, name: "ZZ_TEST_з вареники вес", item_type: "dish", unit_id: "кг", for_sale: true, price: 2000 })).code;
+  await call("office_chart_save", { token: t, code: ves, date_from: "2020-01-01", output_amount: 1, lines: [{ ingredient_code: muka, brutto: 0.5, netto: 0.5, output: 0.5 }] });
+  const sok = (await call("office_item_save", { token: t, name: "ZZ_TEST_з сок", item_type: "goods", unit_id: "шт", for_sale: true, price: 300 })).code;
+  r = await call("office_doc_save", { token: t, doc_type: "production", doc_date: "2024-02-03", store_from: K, lines: [{ item_code: ves, qty: 1.25 }] });
+  await call("office_doc_post", { token: t, id: r.id });
+  r = await call("office_doc_save", { token: t, doc_type: "invoice_in", doc_date: "2024-02-03", store_to: K, counteragent_id: SUP, lines: [{ item_code: sok, qty: 5, price: 200 }] });
+  await call("office_doc_post", { token: t, id: r.id });
+  await O("zz_test", d3, [{ item_code: bul, qty: 3 }, { item_code: ves, qty: 0.7 }, { item_code: sok, qty: 5 }]);
+  await O("zz_kassa", d3, [{ item_code: ves, qty: 1.1 }, { item_code: sok, qty: 3 }]);
+  r = await save(d3, [{ item_code: ves, fact: 0.3 }]); x = await rep(d3);
+  check("заморозка: весовое - взять 1,25 кг, испечь 0,55", near(x.row(ves).take, 1.25) && near(x.row(ves).bake, 0.55), x.row(ves));
+  r = await call("office_stock_orders_docs_save", { token: t, for_date: d3, force: true, store_id: K }); x = await rep(d3);
+  const A3 = await doc(idOf("/production")), P3 = await doc(idOf("/zz_test")), Q3 = await doc(idOf("/zz_kassa"));
+  check("заморозка: весовое - в акте выпуск 0,3, точкам 0,603 и 0,947 (вместе 1,55)", r.ok && near(A3(ves), 0.3) && near(P3(ves), 0.603) && near(Q3(ves), 0.947), { a: A3(ves), p: P3(ves), q: Q3(ves) });
+  check("заморозка: покупное без техкарты - в акт не идёт, точкам заявленное 5 и 3", near(A3(sok), 0) && near(P3(sok), 5) && near(Q3(sok), 3), { p: P3(sok), q: Q3(sok) });
+};
+
 // Единый вход (миграция 0029): служебный ключ и счётчик неверных кодов. Идёт последним:
 // раздел сам запирает вход по коду для служебной точки, замок снимает уборка теста.
 SECTIONS.gate = async () => {

@@ -1,10 +1,10 @@
 // Вкладки отчётов склада: продажи точек, оборотная ведомость, заявки и план выпечки, «готовым со
 // склада», расход для 1С, отчёты (прибыль, закупки, продажи по блюдам) и «Готовность». Журнал и форма
 // документа — stock.js.
-import { api, LONG_MS } from "./api.js?v=36";
-import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=36";
-import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=36";
-import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=36";
+import { api, LONG_MS } from "./api.js?v=37";
+import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=37";
+import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=37";
+import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=37";
 const editDoc = (id) => hooks.editDoc(id);
 
 // ---------- общее для отчётов ----------
@@ -376,8 +376,8 @@ function turnoverCsv(r, ctx) {
 
 // ---------- заявки точек и сводный план выпечки (миграция 0038) ----------
 // Точки подают заявки на завтра со страницы order.html до отсечки. Здесь — сводный план дня: сколько
-// заказано по позициям и точкам, факт выпуска (отмечает пекарь), и одной кнопкой черновики акта
-// производства на склад кухни и перемещений на склады точек.
+// заказано по позициям и точкам, сколько закроет готовое со склада кухни (0076, заморозка), сколько испечь, факт
+// выпуска (отмечает пекарь), и одной кнопкой черновики акта производства на склад кухни и перемещений на склады точек.
 const ord = { date: "", auto: true };
 export async function loadOrders() {
   const out = tabOut("ord-root", () => {
@@ -420,22 +420,40 @@ export async function loadOrders() {
   const pts = r.orders.map((o) => o.point_id);
   const t = el("table");
   t.append(el("tr", {}, el("th", {}, "Позиция"), el("th", {}, "Ед."), el("th", { class: "num" }, "Заявлено"),
+    el("th", { class: "num", title: "Сколько заявленного закроет готовое, которое уже лежит на складе кухни (заморозка)" }, "Со склада"),
+    el("th", { class: "num", title: "Заявлено минус «Со склада»: на это количество создаётся акт производства" }, "Испечь"),
     el("th", { class: "num", title: "Подтверждённые заказы клиентов на этот день" }, "Клиенты"), el("th", { class: "num" }, "Выпуск"),
     el("th", { class: "num" }, "Расхождение"), ...r.orders.map((o) => el("th", { class: "num" }, o.point_name))));
-  const facts = new Map();
+  const facts = new Map(), takes = new Map();
   const canFact = perms().includes("doc:production:edit") && !r.locked;
+  const numOf = (v) => { const s = String(v ?? "").replace(",", ".").trim(); return s === "" ? null : Number(s); };
+  const round3 = (v) => Math.round(v * 1000) / 1000;
   const cl = new Map((r.clients || []).map((c) => [c.item_code, c]));
   for (const x of r.plan) {
     const inp = el("input", { inputmode: "decimal", value: x.fact ?? "", disabled: !canFact, style: "width:80px;text-align:right" });
     facts.set(x.item_code, inp);
-    const diff = x.fact == null ? "" : fmt(Number(x.fact) - Number(x.qty));
+    const qty = Number(x.qty), stock = Number(x.stock) || 0, take = Number(x.take) || 0, bake = Number(x.bake ?? x.qty);
+    const diff = x.fact == null ? "" : fmt(round3(Number(x.fact) - bake));
+    // «Испечь»: у позиции без техкарты печь нечего - показываем только, чего не хватает на складе.
+    const bakeText = (v) => x.has_chart ? (v > 0 ? fmt(v) : "0") : (v > 0 ? "нет " + fmt(v) : "");
+    const bakeCell = el("td", { class: "num", style: "font-weight:700" }, bakeText(bake));
+    let takeCell;
+    if (canFact && stock > 0) {
+      // Пусто - программа берёт сама, сколько есть (серая цифра); вписали меньше - остальное останется в морозилке.
+      const auto = Math.min(qty, stock), whole = ["шт", "порц"].includes(x.unit);
+      const tk = el("input", { inputmode: "decimal", value: x.take_set ?? "", placeholder: fmt(whole ? Math.floor(auto) : auto), style: "width:70px;text-align:right",
+        "aria-label": "Со склада: " + x.name, title: `На складе кухни ${fmt(stock)} ${x.unit || ""}. Пусто - программа возьмёт сама, сколько нужно; впишите меньше, если часть оставляете в морозилке.`,
+        oninput: () => { const v = numOf(tk.value); bakeCell.textContent = bakeText(round3(qty - (v === null || isNaN(v) ? (whole ? Math.floor(auto) : auto) : v))); } });
+      takes.set(x.item_code, tk);
+      takeCell = el("td", { class: "num" }, el("span", { class: "noprint" }, tk), el("span", { class: "printonly" }, fmt(take)), el("div", { class: "dim noprint", style: "font-size:12px" }, "есть " + fmt(stock)));
+    } else takeCell = el("td", { class: "num" }, take > 0 ? fmt(take) : "");
     t.append(el("tr", {}, el("td", {}, x.name, x.has_chart ? null : el("span", { class: "tag bad", title: "Без техкарты в акт производства не попадёт" }, " нет техкарты")),
-      el("td", {}, x.unit || ""), el("td", { class: "num", style: "font-weight:700" }, fmt(x.qty)),
+      el("td", {}, x.unit || ""), el("td", { class: "num" }, fmt(x.qty)), takeCell, bakeCell,
       el("td", { class: "num" }, cl.has(x.item_code) ? fmt(cl.get(x.item_code).qty) : ""), el("td", { class: "num" }, inp),
-      el("td", { class: "num" + (x.fact != null && Number(x.fact) < Number(x.qty) ? " bad" : "") }, diff),
+      el("td", { class: "num" + (x.fact != null && Number(x.fact) < bake ? " bad" : "") }, diff),
       ...pts.map((p) => el("td", { class: "num" }, x.by_point[p] != null ? fmt(x.by_point[p]) : ""))));
   }
-  if (!r.plan.length) t.append(el("tr", {}, el("td", { colspan: 6, class: "dim" }, "На этот день заявок нет")));
+  if (!r.plan.length) t.append(el("tr", {}, el("td", { colspan: 8, class: "dim" }, "На этот день заявок нет")));
   out.append(el("div", { class: "card", style: "padding:0;overflow:auto" }, t));
   if ((r.client_orders || []).length) {
     const late = r.client_orders.filter((o) => !o.in_act);
@@ -458,23 +476,25 @@ export async function loadOrders() {
       if (x.skipped) toast("Без склада точки, акт не создан: " + x.skipped, "bad");
       loadOrders(); } }, `Акт по заказам клиентов (${late.length})`)));
   }
-  const factRows = () => r.plan.map((p) => ({ item_code: p.item_code, fact: String(facts.get(p.item_code).value).replace(",", ".").trim() }));
+  const inpVal = (i) => String(i.value).replace(",", ".").trim();
+  const factRows = () => r.plan.map((p) => ({ item_code: p.item_code, fact: inpVal(facts.get(p.item_code)),
+    ...(takes.has(p.item_code) ? { take: inpVal(takes.get(p.item_code)) } : {}) }));
   const acts = el("div", { class: "actions" });
   if (canFact && r.plan.length) acts.append(el("button", { class: "ghost", onclick: async (e) => {
     e.target.disabled = true;
     const x = await api("stock_orders_fact_save", { for_date: day, rows: factRows() });
     e.target.disabled = false;
-    if (!x.ok) { toast(errText(x), "bad"); return; } toast("Выпуск сохранён"); loadOrders(); } }, "Сохранить выпуск"));
+    if (!x.ok) { toast(errText(x), "bad"); return; } toast("План сохранён"); loadOrders(); } }, "Сохранить план"));
   if (r.plan.length && perms().includes("doc:production:edit") && perms().includes("doc:transfer:edit")) acts.append(el("button", { onclick: async (e) => {
     if (!r.locked && !confirmDlg(r.open
       ? `Приём заявок на этот день ещё открыт до ${r.cutoff}. Если создать документы сейчас, точки больше не смогут поправить заявки. Создать всё равно?`
       : "Создать черновики акта производства и перемещений на точки? После этого заявки этого дня не изменить.")) return;
     e.target.disabled = true;
-    // Введённый, но не сохранённый «Выпуск» сначала сохраняется: документы строятся по сохранённому
-    // выпуску, и без этого шага акт и перемещения ушли бы по заявке, а введённые цифры пропали бы.
+    // Введённые, но не сохранённые «Выпуск» и «Со склада» сначала сохраняются: документы строятся по сохранённому
+    // плану, и без этого шага акт и перемещения ушли бы по заявке, а введённые цифры пропали бы.
     if (canFact) {
       const fx = await api("stock_orders_fact_save", { for_date: day, rows: factRows() });
-      if (!fx.ok) { e.target.disabled = false; toast("Выпуск не сохранён, документы не созданы: " + errText(fx), "bad"); return; }
+      if (!fx.ok) { e.target.disabled = false; toast("План не сохранён, документы не созданы: " + errText(fx), "bad"); return; }
     }
     const x = await api("stock_orders_docs_save", { for_date: day, force: r.open }, { timeout: LONG_MS });
     e.target.disabled = false;
@@ -484,7 +504,7 @@ export async function loadOrders() {
     if (x.skipped) toast("Без склада точки, перемещение не создано: " + x.skipped, "bad");
     loadOrders(); } }, r.locked ? "Досоздать документы" : "Создать производство и перемещения"));
   out.append(acts);
-  out.append(el("div", { class: "dim", style: "margin-top:8px" }, "Выпуск раскладывается по точкам пропорционально заявкам. Сначала проводится акт производства, затем перемещения. Когда документы плана проведены, позиции на складах точек продаются готовыми: продажа списывает саму позицию, а не ингредиенты (строки появятся в блоке «Что склады получают готовым» ниже)."));
+  out.append(el("div", { class: "dim", style: "margin-top:8px" }, "«Со склада» - сколько заявленного закроет готовое, которое уже лежит на кухне (заморозка): программа берёт сама, можно вписать меньше. «Испечь» - остальное: на него создаётся акт производства, а если вписан «Выпуск» - на выпуск. Выпекли больше - лишнее останется на складе кухни, меньше - раздаётся по точкам пропорционально заявкам. Партию впрок сразу заносите актом производства на склад кухни, иначе программа о ней не знает. Сначала проводится акт производства, затем перемещения. Когда документы плана проведены, позиции на складах точек продаются готовыми: продажа списывает саму позицию, а не ингредиенты (строки появятся в блоке «Что склады получают готовым» ниже)."));
   if (r.docs.length) out.append(el("h3", { style: "margin:14px 0 6px" }, "Документы по плану"),
     el("div", {}, ...r.docs.map((d) => el("div", {}, el("a", { href: "#", onclick: (e) => { e.preventDefault(); editDoc(d.id); } }, `${TYPES[d.doc_type]} ${d.number}`),
       " — ", d.status === "draft" ? el("span", { class: "tag" }, "черновик") : el("span", { class: "tag ok" }, "проведён")))));
@@ -750,7 +770,7 @@ async function upload1c(input, btn) {
     let wb;
     try {
       const buf = await file.arrayBuffer();
-      const { loadXlsx } = await import("./stock.js?v=36");
+      const { loadXlsx } = await import("./stock.js?v=37");
       await loadXlsx();
       wb = window.XLSX.read(new Uint8Array(buf), { type: "array" });
     } catch (e) { toast("Файл не прочитан: " + (e && e.message || e), "bad"); return; }
