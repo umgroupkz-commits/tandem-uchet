@@ -1,0 +1,46 @@
+# Запасной сервер учёта (Acer, WSL). Только база и прокси: дверь наружу - Tailscale Funnel, копии - обычные.
+# Образ прокси собран заранее (node и node_modules), код монтируется из последней копии - при аварии ничего не качается.
+name: tandem-rezerv
+services:
+  db:
+    image: postgres:17.11
+    environment:
+      POSTGRES_DB: tandem
+      POSTGRES_USER: tandem
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?нет DB_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./kod/db/schema/tandem_full.sql:/docker-entrypoint-initdb.d/10_schema.sql:ro
+      - ./kod/db/schema/tandem_seed.sql:/docker-entrypoint-initdb.d/20_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tandem -d tandem"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+  uchet-proxy:
+    image: tandem-zapas-node:1
+    environment:
+      PGHOST: db
+      PGUSER: tandem
+      PGDATABASE: tandem
+      PGPASSWORD: ${DB_PASSWORD}
+      PORT: "8787"
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      CLIENT_IP_HEADER: x-forwarded-for
+      SITE_DIR: /app/site
+      SITE_BADGE: ${SITE_BADGE:-ЗАПАСНОЙ СЕРВЕР}
+      WEBKASSA_MODE: ${WEBKASSA_MODE:-}
+      WEBKASSA_BASE: ${WEBKASSA_BASE:-}
+      WEBKASSA_API_KEY: ${WEBKASSA_API_KEY:-}
+      WEBKASSA_LOGIN: ${WEBKASSA_LOGIN:-}
+      WEBKASSA_PASSWORD: ${WEBKASSA_PASSWORD:-}
+    volumes:
+      - ./kod/server/proxy.mjs:/app/server/proxy.mjs:ro
+      - ./kod/supabase/functions/uchet:/app/supabase/functions/uchet:ro
+      - ./kod/site:/app/site:ro
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["127.0.0.1:8796:8787"]
+    restart: unless-stopped
+volumes:
+  dbdata:

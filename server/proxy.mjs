@@ -54,8 +54,20 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
   ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json; charset=utf-8",
   ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 const PAGE_HEADERS = { "x-content-type-options": "nosniff", "referrer-policy": "same-origin", "x-frame-options": "SAMEORIGIN" };
+// SITE_BADGE (запасной сервер, server/zapas) - жёлтая плашка на всех экранах: видно, что это не основной сервер.
+const BADGE = (process.env.SITE_BADGE || "").trim();
 const CONFIG_JS = "// Рабочая база учёта Тандема (сервер PS.kz): экраны и сервер на одном адресе.\n" +
-  "window.TANDEM_API_URL = location.origin + \"/\";\n";
+  "window.TANDEM_API_URL = location.origin + \"/\";\n" + (BADGE ? `(function () {
+  function badge() {
+    var b = document.createElement("div");
+    b.textContent = ${JSON.stringify(BADGE)};
+    b.setAttribute("style", "position:fixed;left:50%;top:0;transform:translateX(-50%);z-index:2147483646;background:#f9a825;color:#1b2430;" +
+      "font:700 13px/1.8 system-ui,-apple-system,sans-serif;padding:0 12px;border-radius:0 0 6px 6px;pointer-events:none;white-space:nowrap");
+    document.body.appendChild(b);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", badge); else badge();
+})();
+` : "");
 function serveSite(req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, "http://x").pathname); } catch { return false; }
