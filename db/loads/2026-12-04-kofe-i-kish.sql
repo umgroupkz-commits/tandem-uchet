@@ -3,14 +3,16 @@
 --    дороже своей цены. Взята середина, 4 г. Карта правится на месте и становится офисной, как при сохранении в бэк-офисе:
 --    iiko_id остаётся, и обновление из iiko прежние граммы не вернёт.
 -- 2. Киш с сёмгой, грибами и сыром (90704): грибы 120 г подтверждены, пометка «Предварительно» снята.
--- Применять к обеим базам; карту, которую уже правили в бэк-офисе, не трогает; повтор ничего не меняет.
+-- Применять к обеим базам; карту, которую уже правили в бэк-офисе, не трогает; повтор ничего не меняет. В тестовой базе карта 2111
+-- старше, кофе в ней идёт полуфабрикатом 2110, строки 2604 нет - там меняется только 2109.
 begin;
 
 create temp table _k (code text primary key, was text not null) on commit drop;
 insert into _k values ('2109', '15 г'), ('2111', '20 г');
 create temp table _ch on commit drop as
   select c.id, c.item_code from tandem.charts c join _k k on k.code = c.item_code
-   where c.id = tandem.active_chart(c.item_code, current_date) and c.source = 'iiko' and c.updated_by is null;
+   where c.id = tandem.active_chart(c.item_code, current_date) and c.source = 'iiko' and c.updated_by is null
+     and exists (select 1 from tandem.chart_lines l where l.chart_id = c.id and l.ingredient_code = '2604' and l.brutto > 0.004);
 update tandem.chart_lines l set brutto = 0.004, netto = 0.004, output = least(l.output, 0.004)
   from _ch h where l.chart_id = h.id and l.ingredient_code = '2604';
 update tandem.charts c set source = 'office', updated_at = now(),

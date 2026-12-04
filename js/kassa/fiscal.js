@@ -6,10 +6,10 @@
 // ответила - чек мог уйти в налоговую, правка закрыта, касса проверяет его повтором); mismatch - в налоговой этот
 // чек на другую сумму (только отмена и офис); у отменённого возврат check - касса сначала узнаёт у Webkassa, была
 // ли продажа, manual - возврат через офис.
-import { el, toast } from "../office/ui.js?v=38";
+import { el, toast } from "../office/ui.js?v=39";
+import { receiptHtml, printHtml } from "./receipt.js?v=39";
 
 let C = null;   // {call(action, payload), point(), seller(), store, changed() - список «не пробиты» изменился, blocked() - код точки не принят}
-const QR_LIB = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
 const pendKey = () => "tandem_fiscal_pending_" + C.point().id;
 const autoKey = "tandem_kassa_autoprint";
 
@@ -102,35 +102,13 @@ export async function retryPending() {
   return done;
 }
 
-// Печать: строки печатной формы Webkassa моноширинным шрифтом на ширину ленты; ссылка на чек в ОФД -
-// QR-кодом (строка-ссылка формы или ссылка из ответа).
+// Печать: строки печатной формы Webkassa на ширину ленты, ссылка на чек в ОФД - QR-кодом (receipt.js).
 export async function printReceipt(uid, which = "sale", fiscal = null) {
   let r;
   try { r = await C.call("fiscal_print", { uid, which }); } catch (e) { toast("Нет связи - печатная форма не получена", "bad"); return; }
   if (!r || !r.ok) { toast(errText(r, "Печатная форма не получена"), "bad"); return; }
-  const lines = r.lines || [];
-  const url = lines.find((l) => /^https?:\/\//i.test(l.trim())) || (fiscal && (which === "return" ? fiscal.return_url : fiscal.url)) || "";
-  let qrSvg = "";
-  if (url) { try { await loadQr(); const q = window.qrcode(0, "M"); q.addData(url); q.make(); qrSvg = q.createSvgTag({ cellSize: 3, margin: 0 }); } catch (e) { /* без QR */ } }
-  // 0065: QR не построен (библиотека не загрузилась) - ссылка на чек печатается строкой, а не пропадает совсем
-  const text = qrSvg ? lines.filter((l) => !/^https?:\/\//i.test(l.trim())) : url && !lines.some((l) => l.trim() === url) ? [...lines, url] : lines;
-  const wide = C.point().fiscal_paper === 80;
-  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Чек</title><style>
-    @page { size: ${wide ? "80mm" : "58mm"} auto; margin: 0 }
-    body { margin: 0; padding: 2mm; width: ${wide ? "76mm" : "54mm"}; font: ${wide ? "12px" : "10.5px"}/1.25 "Courier New", monospace; color: #000 }
-    pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: inherit }
-    .qr { text-align: center; margin: 2mm 0 } .qr svg { width: 34mm; height: 34mm }
-  </style></head><body><pre>${text.map(esc).join("\n")}</pre>
-  ${qrSvg ? `<div class="qr">${qrSvg}</div>` : ""}</body></html>`;
-  const fr = el("iframe", { style: "position:fixed;right:0;bottom:0;width:0;height:0;border:0", "aria-hidden": "true" });
-  document.body.append(fr);
-  const d = fr.contentWindow.document; d.open(); d.write(html); d.close();
-  setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } finally { setTimeout(() => fr.remove(), 60000); } }, 300);
-}
-function loadQr() {
-  if (window.qrcode) return Promise.resolve();
-  return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = QR_LIB; s.onload = ok; s.onerror = fail; document.head.append(s); });
+  const url = fiscal ? (which === "return" ? fiscal.return_url : fiscal.url) : "";
+  printHtml(await receiptHtml(r.lines || [], { paper: C.point().fiscal_paper, url }));
 }
 
 // X-отчёт: что пробито в Webkassa за смену - для сверки с итогами кассы.

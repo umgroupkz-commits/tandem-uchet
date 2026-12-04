@@ -81,6 +81,45 @@ try {
   check("памятки: переключение роли", await js("return [...document.querySelectorAll('section')].filter((s) => !s.hidden).map((s) => s.id).join() === 'r-owner'"));
   await go("help.html#kassa");
   check("памятки: памятка продавца кассы", await js("return document.querySelector('nav button[aria-selected=true]').textContent === 'Касса' && !document.getElementById('r-kassa').hidden"));
+  // Чек на принтере (pechat.html, js/kassa/receipt.js): пробный чек той же вёрсткой, что и настоящий. Строка формы Webkassa -
+  // 36 знаков на ленте 58 мм и 48 на 80; до сборки 39 она не помещалась, и «1 120,00» печаталось в две строки.
+  await go("pechat.html");
+  check("принтер: образец пробного чека нарисован, QR-код есть", await until("document.getElementById('sample').contentDocument.querySelector('svg.qr path') && !document.getElementById('go').disabled"), null);
+  const slip = (paper, broken) => js(`
+    const m = await import(new URL("js/kassa/receipt.js", location.href).href), t = m.tape(${paper}), n = t.cols;
+    const link = "http://consumer.wofd.kz/?i=1385377003523&f=537743712858&s=1120.00&t=20261110T184129";
+    const lines = ["1234567890".repeat(5).slice(0, n), "БАРЛЫҒЫ/ИТОГО:" + "1 120,00".padStart(n - 14), "-".repeat(n), "Ә Ғ Қ Ң Ө Ұ Ү Һ І", link, "WEBKASSA.KZ"];
+    const lib = window.qrcode; if (${!!broken}) window.qrcode = () => { throw new Error("нет библиотеки"); };
+    let html; try { html = await m.receiptHtml(lines, { paper: ${paper} }); } finally { window.qrcode = lib; }
+    const f = document.createElement("iframe"); f.style.cssText = "width:600px;height:900px"; document.body.append(f);
+    const d = f.contentDocument; d.open(); d.write(html); d.close();
+    const mm = (x) => Math.round(x / 96 * 254) / 10, pre = [...d.querySelectorAll("pre")], svg = d.querySelector("svg.qr");
+    const out = { band: t.mm, text: Math.round(t.text * 10) / 10, cols: n, lines: pre.map((p) => p.textContent.split("\\n").length), rows: pre.map((p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight))),
+      right: mm(Math.max(...pre.map((p) => { const g = d.createRange(); g.selectNodeContents(p); return g.getBoundingClientRect().right; }))), font: mm(parseFloat(getComputedStyle(pre[0]).fontSize)),
+      qr: svg ? [mm(svg.getBoundingClientRect().left), mm(svg.getBoundingClientRect().right)] : null, link: d.body.textContent.includes(link) };
+    f.remove(); return out;`);
+  // 44 и 64 мм - столько на деле помещается у принтера магазина (драйвер обещает 48 и 72), буквы не мельче 2 мм
+  const fits = (s, cols, band) => s.cols === cols && s.band <= band && s.rows.join() === s.lines.join() && s.lines.join() === "4,1" && s.right <= s.band
+    && s.qr && s.qr[0] >= 2 && s.qr[1] <= s.band - 2 && !s.link;
+  const width = {};
+  for (const [paper, cols, band] of [[58, 36, 44], [80, 48, 64]]) {
+    const s = width[paper] = await slip(paper);
+    check("чек " + paper + " мм: " + cols + " знаков в строке без переноса, текст и QR в полосе " + band + " мм", fits(s, cols, band) && s.font >= 2, s);
+  }
+  const noqr = await slip(58, true);
+  check("чек без QR-кода: ссылка на чек напечатана строкой", !noqr.qr && noqr.link && noqr.right <= 44, noqr);
+  // «Уже» и «Шире»: ширина меняется, помнится на устройстве и действует на чек кассы (тот же receiptHtml)
+  await js("document.getElementById('less').click(); document.getElementById('less').click(); return true;");
+  const thin = await slip(58);
+  check("«Уже» дважды: чек уже на 5 мм, строки по-прежнему не переносятся", fits(thin, 36, 44) && width[58].text - thin.text > 4 && width[58].text - thin.text < 6
+    && (await js("return document.getElementById('mm').textContent")) === String(Math.round(thin.text)), [width[58].text, thin]);
+  const limits = await js("const L = document.getElementById('less'), M = document.getElementById('more'); let a = 0, b = 0; while (!L.disabled && a < 20) { L.click(); a++; } const min = +document.getElementById('mm').textContent; while (!M.disabled && b < 20) { M.click(); b++; } return { a, b, min, max: +document.getElementById('mm').textContent };");
+  check("ширина чека 58 мм меняется в пределах 30-48 мм", limits.min >= 30 && limits.max <= 48 && limits.a < 20 && limits.b < 20 && limits.max > limits.min + 10, limits);
+  await js("localStorage.removeItem('tandem_tape'); return true;");
+  check("принтер: ошибок в консоли нет", pageErrors.length === 0, pageErrors);
+  await go("pechat.html?chek=proba");
+  check("принтер: QR-код пробного чека открывает «QR-код с чека читается»", await js("return !document.getElementById('fromqr').hidden && document.getElementById('check').hidden"));
+
   // Касса (0066): учебные точки в списке входа - только в режиме обучения. С кодом учебной кассы тест входит как
   // ученик: кладёт учётки обучения в localStorage, как страница обучения, и тогда касса обязана быть в списке. Без кода
   // список - только рабочие кассы; в базе без кассовых точек экран должен объяснить, почему он пуст.

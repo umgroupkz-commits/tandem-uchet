@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1F3864">
+<meta name="robots" content="noindex">
+<title>Тандем KZ - проверка принтера чеков</title>
+<link rel="stylesheet" href="kassa.css?v=39">
+<style>
+  /* Проверка принтера без входа и без продажи: пробный чек печатает тот же код, что и настоящий (js/kassa/receipt.js) */
+  .login{max-width:470px}
+  .login h2{font-size:16px;color:var(--ink);margin:28px 0 6px}
+  .sample h2{margin:0 0 8px;text-align:center}
+  .pick{display:flex;gap:8px}
+  .pick button{flex:1;min-height:50px}
+  .pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+  ol{margin:6px 0;padding-left:22px}
+  ol li{margin:8px 0}
+  .width{display:flex;align-items:center;gap:10px;margin:8px 0 4px;font-size:15px}
+  .width span{flex:1;text-align:center}
+  .note{background:var(--warnbg);border-radius:10px;padding:10px 12px;margin-top:12px;font-size:15px}
+  .qrok{background:var(--okbg);color:var(--ok);border-radius:12px;padding:18px 16px;font-size:18px;font-weight:600}
+  .sample{background:#fff;border:1px solid var(--paperline);border-radius:8px;padding:12px;margin-top:10px;overflow:hidden}
+  .sample iframe{display:block;border:0;margin:0 auto}
+  /* Терминал 1024x768: образец рядом со списком - сравнивать, не прокручивая */
+  @media (min-width:860px){
+    #check{max-width:940px;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:0 32px;align-items:start;padding-top:28px}
+    .sample{margin-top:0}
+  }
+</style>
+</head>
+<body>
+<!-- Сюда приводит QR-код пробного чека, снятый телефоном -->
+<div id="fromqr" class="login" hidden>
+  <div class="qrok">QR-код с чека читается. Так же покупатель откроет свой настоящий чек.</div>
+  <a class="link" href="pechat.html">Проверка принтера чеков</a>
+</div>
+
+<div id="check" class="login" hidden>
+ <div>
+  <h1>Проверка принтера чеков</h1>
+  <p class="sub">Пробный чек · сборка 39</p>
+  <p>Пробный чек - не продажа: в учёт и в налоговую он не попадает. Печатать можно сколько угодно раз.</p>
+  <label id="wlab">Ширина ленты</label>
+  <div class="pick" role="group" aria-labelledby="wlab">
+    <button data-w="58">58 мм</button>
+    <button data-w="80">80 мм</button>
+  </div>
+  <button id="go" class="primary big">Напечатать пробный чек</button>
+  <div id="sent" class="note" role="status" hidden>Чек отправлен на принтер. Бумага не вышла - проверьте: принтер включён, лента вставлена и не застряла, в Windows этот принтер выбран «по умолчанию».</div>
+
+  <h2>Сравните бумагу с образцом</h2>
+  <ol>
+    <li>Строка «1234567890…» видна целиком, последняя цифра - <b id="last">6</b>. Обрезана - нажмите «Уже» и напечатайте ещё раз. Касса на этом устройстве будет печатать с той же шириной.
+      <div class="width"><button id="less">Уже</button><span role="status">Ширина печати <b id="mm"></b> мм</span><button id="more">Шире</button></div></li>
+    <li>Суммы стоят справа в одну строку: «ИТОГО: 3 440,00» не переносится.</li>
+    <li>Казахские буквы напечатаны буквами, а не квадратиками.</li>
+    <li>Наведите на QR-код камеру телефона - откроется страница «QR-код с чека читается».</li>
+    <li>Внизу видно «Конец чека», и дальше не идёт длинная пустая лента.</li>
+  </ol>
+  <p class="dim">Что-то не так - сфотографируйте чек целиком и отправьте тому, кто подключает вам кассу.</p>
+  <a class="link" href="kassa.html">Касса</a>
+ </div>
+ <div class="sample"><h2>Образец</h2><iframe id="sample" title="Образец пробного чека" tabindex="-1"></iframe></div>
+</div>
+<script src="config.js?v=39"></script>
+<script type="module">
+  import { receiptHtml, printHtml, tape, tapeStep } from "./js/kassa/receipt.js?v=39";
+  const $ = (id) => document.getElementById(id);
+  const KEY = "tandem_tape_paper";
+  const mid = (t, n) => " ".repeat(Math.max(0, Math.floor((n - t.length) / 2))) + t;
+  const pair = (a, b, n) => a + " ".repeat(Math.max(1, n - a.length - b.length)) + b;
+  // Строки - как в форме Webkassa: столько же знаков, те же казахские подписи, ссылка той же длины
+  function lines(paper) {
+    const n = tape(paper).cols, hr = "-".repeat(n), d = new Date(), p = (x) => String(x).padStart(2, "0");
+    const day = p(d.getDate()) + "." + p(d.getMonth() + 1) + "." + d.getFullYear(), time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(p).join(":");
+    const link = location.origin + location.pathname + "?chek=proba&i=1385377003523&f=000000000000&s=3440.00";
+    return [mid("ПРОБНЫЙ ЧЕК", n), mid("это не продажа", n), hr,
+      pair("САТУ/ПРОДАЖА", "№1", n), hr,
+      "  1. Пирожок с картофелем жареный", "   2 дана/шт x 230,00", pair("   Құны/Стоимость", "460,00", n),
+      "  2. Вареники с вишней, пачка 0,7 кг", "   1 дана/шт x 2 980,00", pair("   Құны/Стоимость", "2 980,00", n), hr,
+      pair("Қолма-қол/Наличные:", "3 440,00", n), pair("БАРЛЫҒЫ/ИТОГО:", "3 440,00", n), hr,
+      "Уақыты/Время: " + day + " " + time, "Қазақша: Ә Ғ Қ Ң Ө Ұ Ү Һ І", "         ә ғ қ ң ө ұ ү һ і",
+      "1234567890".repeat(5).slice(0, n), link, mid("Конец чека", n)];
+  }
+  let paper = 58;
+  async function draw() {
+    for (const b of document.querySelectorAll(".pick button")) b.setAttribute("aria-pressed", String(Number(b.dataset.w) === paper));
+    const t = tape(paper);
+    $("last").textContent = paper === 80 ? "8" : "6"; $("mm").textContent = Math.round(t.text);
+    $("less").disabled = !t.less; $("more").disabled = !t.more;
+    const html = await receiptHtml(lines(paper), { paper }), fr = $("sample"), d = fr.contentWindow.document;
+    d.open(); d.write(html); d.close();
+    // на экране образец крупнее бумаги: иначе буквы высотой 2 мм
+    const px = t.mm * 96 / 25.4, zoom = Math.min(2, (fr.parentNode.clientWidth - 24) / px);
+    d.documentElement.style.zoom = zoom;
+    fr.style.width = Math.ceil(px * zoom) + "px";
+    fr.style.height = Math.ceil(d.body.getBoundingClientRect().height * (d.documentElement.currentCSSZoom ? 1 : zoom)) + 8 + "px";
+  }
+  for (const b of document.querySelectorAll(".pick button")) b.addEventListener("click", () => {
+    paper = Number(b.dataset.w); try { localStorage.setItem(KEY, String(paper)); } catch { /* не запомнится */ } draw();
+  });
+  for (const [id, step] of [["less", -1], ["more", 1]]) $(id).addEventListener("click", () => { if (tapeStep(paper, step)) draw(); });
+  $("go").addEventListener("click", async () => {
+    $("go").disabled = true;
+    try { printHtml(await receiptHtml(lines(paper), { paper })); $("sent").hidden = false; }
+    finally { setTimeout(() => { $("go").disabled = false; }, 1500); }
+  });
+  if (new URLSearchParams(location.search).has("chek")) $("fromqr").hidden = false;
+  else {
+    try { if (localStorage.getItem(KEY) === "80") paper = 80; } catch { /* 58 */ }
+    $("check").hidden = false; draw();
+  }
+</script>
+</body>
+</html>
