@@ -1,5 +1,5 @@
 import { ask, el, fmtMoney, today, toast, itemPicker, linesTable, drafts, warningsText, readyNotes, confirmMinus, commentOf, stockNote,
-  withBusy, saveDoc, postDoc, showPosted, newKey, draftHint, okNum, numOf } from "./common.js?v=40";
+  withBusy, saveDoc, postDoc, showPosted, newKey, draftHint, okNum, numOf } from "./common.js?v=41";
 
 const SCN = "transfer";
 export async function mount(root, ctx) {
@@ -10,7 +10,7 @@ export async function mount(root, ctx) {
   const lines = d.lines;
   const save = () => drafts.save(SCN, st.id, { to: d.to, comment: d.comment || "", lines, server_id: d.server_id || null, client_key: d.client_key });
   const to = el("select", { id: "t_to", onchange: (e) => { d.to = e.target.value; save(); } }, el("option", { value: "" }, "— склад-получатель —"),
-    ...ctx.stores.filter((s) => s.id !== st.id).map((s) => el("option", { value: s.id, selected: s.id === d.to }, s.name)));
+    ...ctx.stores.filter((s) => s.id !== st.id).map((s) => el("option", { value: s.id, selected: s.id === d.to }, s.name + (s.point_name ? " · " + s.point_name : ""))));
   const comment = el("input", { id: "t_comment", value: d.comment || "", placeholder: "например: выпечка на завтра", autocomplete: "off",
     oninput: (e) => { d.comment = e.target.value; save(); } });
   const toPicker = () => { picker.input.scrollIntoView({ block: "center" }); picker.input.focus({ preventScroll: true }); };

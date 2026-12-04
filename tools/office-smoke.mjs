@@ -297,6 +297,22 @@ SECTIONS.stores = async (ctx) => {
   check("у тестовой точки нет склада по умолчанию после этого", s2 && s2.is_default !== true && !r.stores.some((x) => x.point_id === "zz_test" && x.is_default === true), s2);
   r = await call("office_store_save", { token: t, id, name: "ZZ_TEST_склад", point_id: "нет-такой" });
   check("склад: чужая точка — validation", r.ok === false && r.error === "validation", r);
+  // 0078: склад, выключенный в бэк-офисе, обновление справочников из iiko больше не включает; удалённый в iiko - выключает
+  if (process.env.TANDEM_SERVICE_KEY) {
+    const IK = "22222222-2222-4222-8222-222222222278";
+    const fromIiko = (name, deleted) => call("migrate", { kind: "stores", rows: [{ id: IK, name, organization_id: null, deleted }] });
+    const seen = async () => ((await call("office_stores_list", { token: t })).stores || []).find((x) => x.id === IK) || {};
+    r = await fromIiko("ZZ_TEST_склад iiko", false);
+    const fresh = await seen();
+    await call("office_store_save", { token: t, id: IK, name: "ZZ_TEST_склад iiko", point_id: null, active: false });
+    await fromIiko("ZZ_TEST_склад iiko 2", false);
+    const off = await seen();
+    check("склад iiko: выключен в бэк-офисе - обновление имя меняет, а не включает", r.ok && fresh.active === true && off.active === false && off.name === "ZZ_TEST_склад iiko 2", { fresh, off });
+    await call("office_store_save", { token: t, id: IK, name: "ZZ_TEST_склад iiko 2", point_id: null, active: true });
+    await fromIiko("ZZ_TEST_склад iiko 2", false); const on = await seen();
+    await fromIiko("ZZ_TEST_склад iiko 2", true); const gone = await seen();
+    check("склад iiko: включённый остаётся включённым, удалённый в iiko выключается", on.active === true && gone.active === false, { on, gone });
+  }
   // возвращаем точке её прежний склад по умолчанию
   if (tpWas) {
     await call("office_store_save", { token: t, id: tpWas.id, name: tpWas.name,

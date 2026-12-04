@@ -1,7 +1,7 @@
 // Общее для экранов склада бэк-офиса: справочники документов, права, список складов пользователя
 // и мелкие помощники вкладок. Журнал и форма документа — stock.js, отчёты — stock-reports.js.
-import { session } from "./api.js?v=40";
-import { el } from "./ui.js?v=40";
+import { session } from "./api.js?v=41";
+import { el } from "./ui.js?v=41";
 
 export const TYPES = { invoice_in: "Приход", invoice_out: "Расходная накладная", resort: "Пересорт", transfer: "Перемещение", writeoff: "Списание", production: "Производство", inventory: "Инвентаризация", sale: "Продажа" };
 // Продажу заводит отчёт точки, а не человек: в «+ Новый документ» её нет.
@@ -28,7 +28,8 @@ export const active = () => stores.filter((s) => s.active);
 // в объект сохраняется, и sel() выводит их в этом порядке.
 // Учебный склад (training, 0045) подписан «(учебный)»: приходы на него не меняют учётные цены, и
 // спутать его с настоящим при выборе не должно быть легко. Сортировка — по самому названию.
-export const storeLabel = (s) => String(s.name || "") + (s.training ? " (учебный)" : "");
+// У склада точки рядом её название: по именам из iiko точку не узнать («Буфеты ВТУЗ» - это отдел в Аяне).
+export const storeLabel = (s) => String(s.name || "") + (s.point_name ? " · " + s.point_name : "") + (s.training ? " (учебный)" : "");
 export const opts = (list) => Object.fromEntries([...list].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"))
   .map((s) => [s.id, storeLabel(s)]));
 // Склады, закреплённые за пользователем (пусто — все). Сервер проверяет сам; здесь лишь
