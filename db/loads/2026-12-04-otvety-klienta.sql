@@ -1,6 +1,5 @@
 -- Ответы клиента 04.12.2026 на вопросы после загрузки списков (2026-12-04-spiski-k-perehodu.sql).
--- 1. Кофе в магазине Енешки: с сахаром 150, с молоком 200. Бутылочный «Кофе Якобс 0,4 л» магазину не нужен (у него свой кофе
---    в напитках) - его цена у магазина снята, у других точек осталась. На «Кофе черное машина» цены нет - на кнопках его не видно.
+-- 1. Кофе в магазине Енешки: с сахаром 150, с молоком 200. На «Кофе черное машина» цены нет - на кнопках его не видно.
 -- 2. «Тарт восточный» был заведён дважды по 5000: остаётся 3364 (он же в меню WhatsApp), 2413 выключен.
 -- 3. Фрикадельки говяжьи: 4600 - это 1 кг, 3220 - пачка 0,7 кг. 1485 «0,7» за 4600 - дубль, выключен; точкам, у которых был
 --    он, дана позиция 1 кг (3829) по той же цене.
@@ -13,8 +12,6 @@ update tandem.items i set sale_name = v.nm
 insert into tandem.item_prices (point_id, item_code, price, source)
   select 'eneshka', v.code, v.price, 'office' from (values ('2109', 150), ('2111', 200)) v(code, price) join tandem.items i on i.code = v.code
   on conflict (point_id, item_code) do nothing;
-delete from tandem.item_prices where point_id = 'eneshka' and item_code = '3756' and price = 500
-   and exists (select 1 from tandem.item_prices p where p.point_id = 'eneshka' and p.item_code = '2111');
 
 insert into tandem.item_prices (point_id, item_code, price, source)
   select p.point_id, '3829', p.price, 'office' from tandem.item_prices p join tandem.items i on i.code = '1485' and i.active
