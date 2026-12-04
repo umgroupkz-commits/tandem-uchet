@@ -4,7 +4,7 @@
 W=/mnt/c/tandem-rezerv
 cd /opt/tandem-rezerv 2>/dev/null || exit 0
 if [ -f "$W/boevoy.txt" ]; then
-  mkdir -p "$W/iz-zapasnogo"; n=$(date +%Y%m%d-%H%M); f="$W/iz-zapasnogo/zapas-$n.dump"
+  mkdir -p "$W/iz-zapasnogo"; n=$(TZ=Asia/Almaty date +%Y%m%d-%H%M); f="$W/iz-zapasnogo/zapas-$n.dump"
   if docker compose --env-file .env exec -T db pg_dump -U tandem -d tandem -Fc > "$f.tmp" && [ "$(stat -c %s "$f.tmp")" -gt 100000 ]; then
     mv "$f.tmp" "$f"; mv "$W/boevoy.txt" "$W/iz-zapasnogo/zapas-$n.txt"; echo "база запасного снята: iz-zapasnogo/zapas-$n.dump"
   else

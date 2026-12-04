@@ -46,5 +46,8 @@ else
 fi
 for _ in $(seq 1 30); do [ "$(curl -s -o /dev/null -m 3 -w '%{http_code}' -H 'Accept: text/html' http://127.0.0.1:8796/kassa.html)" = 200 ] && break; sleep 1; done
 t "касса отвечает: $(curl -s -o /dev/null -m 5 -w '%{http_code}' -H 'Accept: text/html' http://127.0.0.1:8796/kassa.html), сборка $(curl -s -H 'Accept: text/html' http://127.0.0.1:8796/kassa.html | grep -o 'сборка [0-9]*' | head -1 | tr -dc 0-9)"
+# Страница открывается и без базы - проверяем и ответ сервера учёта
+curl -s -m 10 -X POST -H 'content-type: application/json' -d '{"action":"points","payload":{}}' http://127.0.0.1:8796/ | grep -q '"id":'   || { echo "ошибка: сервер учёта не видит базу"; exit 1; }
+t "сервер учёта видит базу"
 docker compose --env-file .env exec -T db psql -U tandem -d tandem -At -c "select '  точек ' || (select count(*) from tandem.points where active) || ', позиций ' || (select count(*) from tandem.items where active) || ', отчётов ' || (select count(*) from tandem.daily_reports) || ', чеков ' || (select count(*) from tandem.checks) || ', последний отчёт ' || coalesce((select max(report_date)::text from tandem.daily_reports), 'нет')"
 echo "готово за $(( $(date +%s) - T0 )) с"
