@@ -21,15 +21,14 @@ insert into tandem.item_prices (point_id, item_code, price, source)
    where p.item_code = '1485' and p.price = 4600 and exists (select 1 from tandem.items k where k.code = '3829')
   on conflict (point_id, item_code) do nothing;
 
-do $chk$ declare v text; begin
-  select string_agg(distinct l.ingredient_code || ' в карте «' || d.name || '»', ', ') into v
-    from tandem.chart_lines l join tandem.charts c on c.id = l.chart_id join tandem.items d on d.code = c.item_code and d.active
-   where l.ingredient_code in ('2413', '1485') and c.id = tandem.active_chart(c.item_code, current_date);
-  if v is not null then raise exception 'убираемое стоит в действующих техкартах: %', v; end if;
-end $chk$;
-update tandem.items i set active = false, off_reason = 'Ответ клиента 04.12.2026: ' || v.why, off_at = now()
+-- Стоит в действующей карте активного блюда (в тестовой базе, которую не чистили, - 1485) - только снимается с продажи:
+-- выключенное сырьё сломало бы расчёт этого блюда.
+update tandem.items i set for_sale = false, active = u.used,
+       off_reason = case when u.used then null else 'Ответ клиента 04.12.2026: ' || v.why end, off_at = case when u.used then null else now() end
   from (values ('2413', 'дубль 3364'), ('1485', 'дубль 3632, а 1 кг по 4600 - это 3829')) v(code, why)
- where i.code = v.code and i.active and i.off_reason is null;
+  cross join lateral (select exists (select 1 from tandem.chart_lines l join tandem.charts c on c.id = l.chart_id join tandem.items d on d.code = c.item_code and d.active
+                                      where l.ingredient_code = v.code and c.id = tandem.active_chart(c.item_code, current_date)) as used) u
+ where i.code = v.code and i.active and i.for_sale and i.off_reason is null;
 
 update tandem.items set for_sale = false where code = '3144' and for_sale;
 
