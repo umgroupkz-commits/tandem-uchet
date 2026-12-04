@@ -39,8 +39,8 @@ else
   { cat env; echo; echo "SITE_BADGE=ЗАПАСНОЙ СЕРВЕР. Данные на $(cat snyato)"; } > .env
   docker compose --env-file .env up -d --wait db
   t "база поднята, версия кода $(cat versiya)"
-  docker compose --env-file .env exec -T db psql -U tandem -d tandem -v ON_ERROR_STOP=1 -q -c "do \$\$ begin execute (select 'truncate ' || string_agg(format('tandem.%I', tablename), ', ') || ' cascade' from pg_tables where schemaname = 'tandem'); end \$\$"
-  docker compose --env-file .env exec -T db pg_restore -U tandem -d tandem --data-only --disable-triggers --exit-on-error --single-transaction < tandem.dump
+  # Копия полная - схема и данные вместе: снимок схемы в репозитории может отставать от базы на последнюю миграцию
+  docker compose --env-file .env exec -T db pg_restore -U tandem -d tandem --no-owner --exit-on-error --single-transaction < tandem.dump
   t "данные восстановлены"
   docker compose --env-file .env up -d uchet-proxy
 fi

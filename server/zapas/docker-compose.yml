@@ -9,9 +9,7 @@ services:
       POSTGRES_USER: tandem
       POSTGRES_PASSWORD: ${DB_PASSWORD:?нет DB_PASSWORD}
     volumes:
-      - dbdata:/var/lib/postgresql/data
-      - ./kod/db/schema/tandem_full.sql:/docker-entrypoint-initdb.d/10_schema.sql:ro
-      - ./kod/db/schema/tandem_seed.sql:/docker-entrypoint-initdb.d/20_seed.sql:ro
+      - dbdata:/var/lib/postgresql/data   # пустая: схема и данные приходят вместе из копии (razvernut.sh)
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tandem -d tandem"]
       interval: 3s

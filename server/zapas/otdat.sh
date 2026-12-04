@@ -10,7 +10,7 @@ cd "$R"
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 # Без живых токенов входа и счётчиков неверных кодов - как в ежедневной копии (docker-compose.yml, backup).
 docker exec tandem-db pg_dump -U tandem -d tandem -Fc --exclude-table-data=tandem.sessions --exclude-table-data=tandem.pin_failures > "$w/tandem.dump"
-git archive --format=tar HEAD -- server db/schema js vendor supabase/functions/uchet app.js ':(glob)*.html' ':(glob)*.css' > "$w/kod.tar"
+git archive --format=tar HEAD -- server js vendor supabase/functions/uchet app.js ':(glob)*.html' ':(glob)*.css' > "$w/kod.tar"
 cp server/.env "$w/env"
 git rev-parse --short HEAD > "$w/versiya"
 TZ=Asia/Almaty date '+%d.%m.%Y %H:%M' > "$w/snyato"
