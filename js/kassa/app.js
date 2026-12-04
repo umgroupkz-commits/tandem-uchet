@@ -2,9 +2,9 @@
 // попадает в дневной отчёт точки и на склад (миграция 0033). Связь на точках нестабильная, поэтому
 // чек сначала кладётся в очередь планшета (localStorage) и досылается в фоне; сервер узнаёт
 // повторную досылку по uid и второй чек не создаёт.
-import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=39";
-import { mountOrders, stopOrders } from "./orders.js?v=39";
-import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=39";
+import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=40";
+import { mountOrders, stopOrders } from "./orders.js?v=40";
+import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=40";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
@@ -15,7 +15,7 @@ const $ = (id) => document.getElementById(id);
 // (QR и карта). transfer остался у старых чеков и считается вместе с Kaspi.
 const PAY = { cash: "Наличные", kaspi_qr: "Kaspi", card: "Народный" };
 const payName = (k) => PAY[k] || (k === "transfer" ? PAY.kaspi_qr : k);
-const MAX_TILES = 150;
+const MAX_TILES = 150, TILE_CHUNK = 36;
 const TIMEOUT = 20000;   // дольше ответа не ждём: повисший запрос не должен останавливать досылку
 const CLOSED_POLL = 180000;   // как часто переспрашивать, не закрыли ли смену с другого устройства
 const PAST_POLL = 600000;     // 0065: как часто искать не пробитые в налоговой чеки двух прошлых дней
@@ -106,7 +106,7 @@ const lineSum = (qty, price) => Math.floor((Math.round(Number(qty) * 1000) * Mat
 // Число, как его пишут люди: «0,85», «0.85», «2 000». Мусор — NaN, а не первые цифры («350abc» ≠ 350).
 const num = (v) => { const s = String(v ?? "").replace(/[\s\u00a0\u202f]/g, "").replace(",", ".");
   return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN; };
-const fmtQty = (n) => Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 3 });
+const QTY = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }), fmtQty = (n) => QTY.format(Number(n));
 const qtyStr = (n) => String(r3(Number(n))).replace(".", ",");
 const hhmm = (ts) => new Date(ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
@@ -286,12 +286,14 @@ function drawFiscalWarn() {
 async function loadItems() {
   const sess = S.sess, key = iKey();
   const cached = store.get(key, null);
+  const was = cached ? JSON.stringify(cached) : "";
   if (cached) setItems(cached); else drawState("Загружаю меню точки…");
   try {
     const r = await call("items", {});
     if (sess !== S.sess) return;   // пока грузилось, вошли в другую точку — это меню не её
     if (!r.ok) throw new Error(r.error || "Меню не загрузилось");
-    store.set(key, r.items); setItems(r.items);
+    // меню то же, что в памяти планшета, - не перерисовывать его второй раз за вход
+    if (JSON.stringify(r.items) !== was) { store.set(key, r.items); setItems(r.items); }
   } catch (e) {
     if (!cached && sess === S.sess) drawState(e.offline ? "Нет связи — меню не загрузилось." : e.message, loadItems);
   }
@@ -320,7 +322,11 @@ function drawChips() {
   const list = [["__all", "Все"], ...cats.map((x) => [x, x])];
   if (S.items.some((i) => i.rank !== null && i.rank !== undefined)) list.unshift(["__fav", "Частые"]);
   for (const [id, title] of list)
-    c.append(el("button", { "aria-pressed": String(S.cat === id), onclick: () => { S.cat = id; S.q = ""; $("q").value = ""; drawChips(); drawTiles(); } }, title));
+    c.append(el("button", { "data-cat": id, "aria-pressed": String(S.cat === id), onclick: () => {
+      S.cat = id; S.q = ""; $("q").value = "";
+      for (const b of c.children) b.setAttribute("aria-pressed", String(b.dataset.cat === id));
+      drawTiles();
+    } }, title));
 }
 function visibleItems() {
   if (S.q) {
@@ -332,19 +338,42 @@ function visibleItems() {
   if (S.cat === "__all") return S.shown;
   return S.shown.filter((i) => folderOf(i) === S.cat);
 }
+// Кнопки меню рисуются порциями, следующая - когда до неё докрутили, а нажатие меняет только кружок с количеством (markCart).
+// Процессор терминала магазина Енешки в десятки раз слабее ноутбука: пока на каждое нажатие рисовались заново все кнопки,
+// касса отвечала через 1-2 секунды, а группа «Все» открывалась 4 (замер 04.12.2026 с замедлением в 20 раз).
+let tail = null;
+const tile = (i) => el("button", { class: "tile", "data-code": i.code, onclick: () => addItem(i.code) },
+  el("span", { class: "tn" }, String(i.name).replace(/п\/ф/g, "п/\u2060ф")),   // «п/ф» не рвётся на две строки
+  hasPrice(i) ? el("span", { class: "tp" }, fmt(i.price) + " ₸ ", el("i", {}, "/ " + (i.unit || "шт"))) : el("span", { class: "noprice" }, "цена не задана"),
+  el("span", { class: "cnt" }));
 function drawTiles() {
+  if (tail) { tail.disconnect(); tail = null; }
   const t = $("tiles"); t.innerHTML = "";
   if (!S.items.length) { drawState("В меню точки нет позиций. Их включает технолог в бэк-офисе: «Номенклатура» → позиция → «В продаже»."); return; }
   const list = visibleItems();
   if (!list.length) { drawState(S.q ? "По запросу «" + S.q + "» ничего не нашлось. Попробуйте часть названия или артикул." : "В этой группе пусто."); return; }
-  for (const i of list.slice(0, MAX_TILES)) {
-    const inCart = S.cart.find((c) => c.code === i.code);
-    t.append(el("button", { class: "tile", onclick: () => addItem(i.code) },
-      el("span", { class: "tn" }, String(i.name).replace(/п\/ф/g, "п/\u2060ф")),   // «п/ф» не рвётся на две строки
-      hasPrice(i) ? el("span", { class: "tp" }, fmt(i.price) + " ₸ ", el("i", {}, "/ " + (i.unit || "шт"))) : el("span", { class: "noprice" }, "цена не задана"),
-      inCart ? el("span", { class: "cnt" }, fmtQty(inCart.qty)) : null));
+  const show = list.slice(0, MAX_TILES), end = el("div", { class: "more" });
+  let at = 0;
+  const next = () => {
+    end.before(...show.slice(at, at + TILE_CHUNK).map(tile)); at += TILE_CHUNK; markCart();
+    if (at < show.length) { if (tail) { tail.unobserve(end); tail.observe(end); } return; }   // ещё виден конец списка - сразу следующая порция
+    if (tail) { tail.disconnect(); tail = null; }
+    end.remove();
+    if (list.length > MAX_TILES) t.append(el("div", { class: "state dim" }, "Показаны первые " + MAX_TILES + " из " + list.length + ". Уточните поиском или выберите группу."));
+  };
+  t.append(end); next();
+  if (at >= show.length) return;
+  const obs = tail = new IntersectionObserver((es) => { if (tail === obs && es.some((e) => e.isIntersecting)) next(); }, { root: t, rootMargin: "400px" });
+  obs.observe(end);
+}
+// Сколько уже в чеке - кружок на кнопке позиции.
+function markCart() {
+  const qty = new Map(S.cart.map((c) => [c.code, fmtQty(c.qty)]));
+  for (const b of $("tiles").children) {
+    if (!b.dataset.code) continue;   // не кнопка: конец списка или подсказка
+    const cnt = b.lastElementChild, v = qty.get(b.dataset.code) || "";
+    if (cnt.textContent !== v) { cnt.textContent = v; cnt.className = "cnt" + (v ? " on" : "") + (v.length > 3 ? " w" : ""); }
   }
-  if (list.length > MAX_TILES) t.append(el("div", { class: "state dim" }, "Показаны первые " + MAX_TILES + " из " + list.length + ". Уточните поиском или выберите группу."));
 }
 
 // ---------------------------------------------------------------- чек
@@ -361,7 +390,7 @@ async function addItem(code) {
     S.cart.push({ code, name: i.name, unit, qty: step(i.unit) === 1 ? 1 : 0.1, price, price_list: has ? Number(i.price) : null });
   }
   S.scrollTo = code;
-  drawCart(); drawTiles();
+  drawCart(); markCart();
 }
 const cartTotal = () => S.cart.reduce((s, c) => s + Math.round(lineSum(c.qty, c.price) * 100), 0) / 100;
 // Подозрительная строка: больше 20 кг — скорее всего, вбили граммы; строка дороже 100 000 ₸ — лишний ноль.
@@ -410,34 +439,46 @@ async function commitQty(c, text) {
   if (!S.cart.includes(c)) return false;
   const v = num(text);
   if (v > 0) c.qty = r3(v); else if (String(text).trim()) toast("Количество — число больше нуля, например 0,35", "bad");
-  drawCart(); drawTiles();
+  rows.delete(c);   // поле с недописанным числом заменить, даже если количество прежнее
+  drawCart(); markCart();
   if (suspicious(c) && !dlgOpen) return askBig(c);
   return true;
 }
+// Строка чека рисуется заново, только если в ней что-то изменилось (слабый терминал, см. drawTiles).
+const rows = new WeakMap();   // строка S.cart → {node, sig}
+function cartRow(c) {
+  const sum = el("div", { class: "rs" }, fmt(lineSum(c.qty, c.price)));
+  const cut = c.price_list !== null && c.price !== c.price_list;
+  const price = el("button", { class: "price" + (cut ? " cut" : "") + (c.price > 0 ? "" : " zero"), title: "Скидка или своя цена", onclick: () => editPrice(c) },
+    cut ? el("s", {}, fmt(c.price_list)) : null, c.price > 0 ? fmt(c.price) + " ₸ / " + c.unit : "цена?");
+  const drop = () => { const k = S.cart.indexOf(c); if (k >= 0) S.cart.splice(k, 1); };
+  return el("div", { class: "rline", "data-code": c.code },
+    el("div", { class: "rn" }, c.name), sum,
+    el("div", { class: "rctl" },
+      el("button", { "aria-label": "Меньше", onclick: () => { c.qty = r3(c.qty - step(c.unit)); if (c.qty <= 0) drop(); drawCart(); markCart(); } }, "−"),
+      qtyInput(c, sum),
+      el("button", { "aria-label": "Больше", onclick: () => { c.qty = r3(c.qty + step(c.unit)); S.scrollTo = c.code; drawCart(); markCart(); } }, "+"),
+      price,
+      el("button", { class: "x", tabindex: "-1", "aria-label": "Убрать из чека: " + c.name, onclick: () => { drop(); drawCart(); markCart(); } }, "×")));
+}
 function drawCart() {
-  const box = $("rlines"); box.innerHTML = "";
+  const box = $("rlines");
   $("receipt").classList.toggle("editing", !!S.editUid);
   $("rtitle").textContent = S.editUid ? "Исправление чека №" + (S.editNo || "—") : "Чек";
   $("rclear").hidden = !S.cart.length && !S.editUid;
   $("rclear").textContent = S.editUid ? "Отменить правку" : "Очистить";
-  if (!S.cart.length) box.append(el("div", { class: "rempty" }, "Нажмите на позицию слева — она появится в чеке."));
   let target = null;
-  S.cart.forEach((c, k) => {
-    const sum = el("div", { class: "rs" }, fmt(lineSum(c.qty, c.price)));
-    const cut = c.price_list !== null && c.price !== c.price_list;
-    const price = el("button", { class: "price" + (cut ? " cut" : "") + (c.price > 0 ? "" : " zero"), title: "Скидка или своя цена", onclick: () => editPrice(k) },
-      cut ? el("s", {}, fmt(c.price_list)) : null, c.price > 0 ? fmt(c.price) + " ₸ / " + c.unit : "цена?");
-    const row = el("div", { class: "rline", "data-code": c.code },
-      el("div", { class: "rn" }, c.name), sum,
-      el("div", { class: "rctl" },
-        el("button", { "aria-label": "Меньше", onclick: () => { c.qty = r3(c.qty - step(c.unit)); if (c.qty <= 0) S.cart.splice(k, 1); drawCart(); drawTiles(); } }, "−"),
-        qtyInput(c, sum),
-        el("button", { "aria-label": "Больше", onclick: () => { c.qty = r3(c.qty + step(c.unit)); S.scrollTo = c.code; drawCart(); drawTiles(); } }, "+"),
-        price,
-        el("button", { class: "x", tabindex: "-1", "aria-label": "Убрать из чека: " + c.name, onclick: () => { S.cart.splice(k, 1); drawCart(); drawTiles(); } }, "×")));
-    if (c.code === S.scrollTo) target = row;
-    box.append(row);
+  const want = S.cart.map((c) => {
+    const sig = [c.qty, c.price, c.price_list, c.unit, c.name].join("|");
+    let r = rows.get(c);
+    if (!r || r.sig !== sig) rows.set(c, r = { node: cartRow(c), sig });
+    if (c.code === S.scrollTo) target = r.node;
+    return r.node;
   });
+  if (!want.length) want.push(el("div", { class: "rempty" }, "Нажмите на позицию слева — она появится в чеке."));
+  const keep = new Set(want);
+  for (const n of [...box.children]) if (!keep.has(n)) n.remove();
+  want.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
   // Новая или изменённая строка — в поле зрения: длинный чек иначе растёт вниз за край экрана.
   if (target) {
     target.classList.add("flash");
@@ -455,8 +496,8 @@ function drawCart() {
 }
 // Цена строки: скидка −5 % / −10 % от цены по прейскуранту или своя цена — своим окном, а не окном
 // браузера, где новую цену приходилось считать в уме. Цена 0 не принимается.
-async function editPrice(k) {
-  const c = S.cart[k]; if (!c || dlgOpen) return;
+async function editPrice(c) {
+  if (!S.cart.includes(c) || dlgOpen) return;
   const v = await askPrice({ name: c.name, unit: c.unit, list: c.price_list, cur: c.price });
   if (v === null || !S.cart.includes(c)) return;
   c.price = v; drawCart();
@@ -464,7 +505,7 @@ async function editPrice(k) {
 }
 function clearCart() {
   if (S.editUid ? !window.confirm("Отменить правку чека? Чек останется прежним.") : (S.cart.length > 2 && !window.confirm("Очистить чек?"))) return;
-  S.cart = []; S.editUid = null; S.editNo = null; S.editPay = null; drawCart(); drawTiles(); sheet(false);
+  S.cart = []; S.editUid = null; S.editNo = null; S.editPay = null; drawCart(); markCart(); sheet(false);
 }
 function sheet(open) { $("receipt").classList.toggle("open", open); $("scrim").hidden = !open; }
 
@@ -522,7 +563,7 @@ function pay(kind, got) {
   if (fiscal && change !== null) changeNote.set(entry.uid, change > 0 ? "сдача " + money(change) : "без сдачи");
   S.cart = []; S.editUid = null; S.editNo = null; S.editPay = null; drawCart(); sheet(false);
   // Следующий покупатель начинает с чистого поиска, а не со старого фильтра.
-  S.q = ""; $("q").value = ""; drawTiles();
+  if (S.q) { S.q = ""; $("q").value = ""; drawTiles(); } else { $("q").value = ""; markCart(); }
   // Связь пропала только что (планшет ещё считал себя на связи): чек не ушёл — сказать об этом.
   const sess = S.sess;
   flush().then(() => {
@@ -641,7 +682,7 @@ async function askBig(c) {
     r = await dialog({ title: "Вы ввели " + fmtQty(c.qty) + " кг. Может, " + altS + "?",
       text: "«" + c.name + "»: " + fmtQty(c.qty) + " кг на " + money(sum) + ". Вес вводится в килограммах: 350 г — это 0,350.",
       buttons: [{ text: altS + " кг", value: "fix", primary: true }, { text: "Да, " + fmtQty(c.qty) + " кг", value: "yes" }] });
-    if (r === "fix" && S.cart.includes(c)) { c.qty = alt; S.scrollTo = c.code; drawCart(); drawTiles(); return true; }
+    if (r === "fix" && S.cart.includes(c)) { c.qty = alt; S.scrollTo = c.code; drawCart(); markCart(); return true; }
   } else {
     r = await dialog({ title: "Строка на " + money(sum) + " — всё верно?",
       text: "«" + c.name + "»: " + fmtQty(c.qty) + " " + c.unit + " × " + fmt(c.price) + " ₸.",
@@ -1074,7 +1115,7 @@ function startEdit(c) {
   S.cart = c.lines.map((l) => { const i = S.byCode.get(l.item_code);
     return { code: l.item_code, name: l.item_name, unit: l.unit || (i && i.unit) || "шт", qty: Number(l.qty), price: Number(l.price),
       price_list: l.price_list === null || l.price_list === undefined ? null : Number(l.price_list) }; });
-  showTab("sale"); drawCart(); drawTiles(); sheet(true);
+  showTab("sale"); drawCart(); markCart(); sheet(true);
 }
 // Причина отмены обязательна: её видят собственник и офис. Своё окно, как окно скидки: системное окно
 // браузера на планшете мелкое, а частые причины здесь — одним касанием (касание вписывает причину в поле,

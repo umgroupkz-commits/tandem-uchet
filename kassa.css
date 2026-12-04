@@ -55,20 +55,21 @@ header.top{display:flex;align-items:center;gap:10px;padding:6px 14px;background:
 .tile .tp{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums;font-size:15px}
 .tile .tp i{font-style:normal;font-weight:400;color:var(--muted);font-size:12.5px}
 .tile .noprice{color:var(--warn);font-weight:600;font-size:12.5px}
-.tile .cnt{position:absolute;top:-6px;right:-6px;min-width:26px;height:26px;padding:0 7px;border-radius:13px;background:var(--accent);color:#fff;
-  font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
+/* Кружок с количеством есть на каждой кнопке заранее и не влияет на её размер: иначе на каждое нажатие пересчитывалась вся сетка */
+.tile .cnt{position:absolute;top:-6px;right:-6px;width:28px;height:26px;border-radius:13px;background:var(--accent);color:#fff;
+  font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;contain:strict;visibility:hidden}
+.tile .cnt.on{visibility:visible}.tile .cnt.w{width:48px}
+.more{grid-column:1/-1;height:1px}   /* конец нарисованных кнопок: докрутили - рисуется следующая порция */
 .state{grid-column:1/-1;padding:28px 12px;text-align:center;color:var(--ink2)}
 .state button{margin-top:12px}
 
 /* ---------- чек ---------- */
 .receipt{display:flex;flex-direction:column;min-height:0;padding:12px 14px 12px 0}
-.paper{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--paperline);border-radius:6px 6px 0 0;
-  padding:12px 14px 18px;
-  /* зубчатый нижний край ленты */
-  -webkit-mask:linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat,
-               conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 8px repeat-x;
-          mask:linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat,
-               conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 8px repeat-x}
+.paper{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--paperline);border-bottom:none;
+  border-radius:6px 6px 0 0;padding:12px 14px 10px;margin-bottom:8px}
+/* Зубчатый нижний край ленты - отдельной полоской, а не маской на весь чек: с маской слабый терминал перерисовывал весь чек */
+.paper::after{content:"";position:absolute;left:-1px;right:-1px;top:100%;height:8px;pointer-events:none;
+  background:conic-gradient(from -45deg at bottom,#0000,var(--paper) 1deg 89deg,#0000 90deg) bottom/16px 8px repeat-x}
 .rhead{display:flex;align-items:center;gap:6px;border-bottom:1px dashed #C9BFA3;padding-bottom:6px}
 .rhead h2{margin:0;font-size:16px;flex:1;color:var(--ink)}
 .rhead .closesheet{display:none}
@@ -103,7 +104,8 @@ header.top{display:flex;align-items:center;gap:10px;padding:6px 14px;background:
 .note{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}
 .note.ok{background:var(--okbg);color:var(--ok)}
 .shiftbar{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
-.chk{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+/* Чеки за краем экрана браузер не рисует, пока до них не докрутили: за день их десятки, и «Смена» открывалась секундами */
+.chk{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;content-visibility:auto;contain-intrinsic-size:auto 150px}
 .chk.void{opacity:.6}
 .chk.pending{border-color:var(--warn)}.chk.rejected{border-color:var(--bad)}
 .chead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -173,7 +175,7 @@ header.top{display:flex;align-items:center;gap:10px;padding:6px 14px;background:
 .pay button.was::after{content:"было";position:absolute;top:-9px;right:8px;background:var(--warn);color:#fff;font-size:11.5px;font-weight:700;
   padding:1px 7px;border-radius:999px;line-height:1.4}
 /* Только что добавленная строка чека — коротко подсвечена, чтобы глаз её нашёл */
-.rline.flash{animation:rflash 1.2s ease-out}
+.rline.flash{animation:rflash .8s steps(4)}   /* четыре шага, а не плавно: плавная подсветка занимала слабый терминал после каждого нажатия */
 @keyframes rflash{from{background:#FCEFC7}to{background:transparent}}
 @media (prefers-reduced-motion:reduce){.rline.flash{animation:none}}
 /* ---------- сборка 21, второй круг ---------- */
