@@ -2,9 +2,9 @@
 // попадает в дневной отчёт точки и на склад (миграция 0033). Связь на точках нестабильная, поэтому
 // чек сначала кладётся в очередь планшета (localStorage) и досылается в фоне; сервер узнаёт
 // повторную досылку по uid и второй чек не создаёт.
-import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=37";
-import { mountOrders, stopOrders } from "./orders.js?v=37";
-import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=37";
+import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=38";
+import { mountOrders, stopOrders } from "./orders.js?v=38";
+import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=38";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
@@ -30,7 +30,7 @@ const touch = () => !!(window.matchMedia && window.matchMedia("(pointer: coarse)
 // closed — смена сегодняшнего дня уже закрыта ({day, at, late, lateSum}); editPay — способ оплаты
 // исправляемого чека до правки; scrollTo — код строки чека, к которой прокрутить после отрисовки.
 // pastFiscal - 0065: не пробитые в налоговой чеки двух прошлых дней (вкладка «Смена»), pastAt - когда их читали.
-const S = { point: null, pin: "", seller: "", items: [], byCode: new Map(), cat: "__fav", q: "",
+const S = { point: null, pin: "", seller: "", items: [], shown: [], byCode: new Map(), cat: "__fav", q: "",
   cart: [], editUid: null, editNo: null, editDate: null, editPay: null, queue: [], flushing: null, sending: null,
   online: true, authFail: false, sess: 0, closed: null, scrollTo: null, pastFiscal: [], pastAt: 0 };
 
@@ -296,9 +296,13 @@ async function loadItems() {
     if (!cached && sess === S.sess) drawState(e.offline ? "Нет связи — меню не загрузилось." : e.message, loadItems);
   }
 }
+const hasPrice = (i) => Number(i.price) > 0;
 function setItems(items) {
-  S.items = items.map((i) => ({ ...i, _n: norm(i.name) + " " + norm(i.artikul) }));
+  S.items = items.map((i) => ({ ...i, _n: norm(i.name) + " " + norm(i.name2) + " " + norm(i.artikul) }));   // 0077: name2 - прежнее название (iiko), ищут и по нему
   S.byCode = new Map(S.items.map((i) => [i.code, i]));
+  // 0077: ассортимент точки - это её цены. У магазина в тех же группах лежало 263 позиции без цены (чужие манты,
+  // снятые соки), и кнопки путались. В группах и «Все» - только с ценой; без цены найдёт поиск, касса спросит цену.
+  S.shown = S.items.some(hasPrice) ? S.items.filter(hasPrice) : S.items;
   if (S.cat === "__fav" && !S.items.some((i) => i.rank !== null && i.rank !== undefined)) S.cat = "__all";
   drawChips(); drawTiles();
 }
@@ -311,17 +315,22 @@ function drawState(text, retry) {
 const folderOf = (i) => i.folder || i.category;
 function drawChips() {
   const c = $("chips"); c.innerHTML = "";
-  const cats = [...new Set(S.items.map(folderOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"));
+  const cats = [...new Set(S.shown.map(folderOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"));
+  if (!S.cat.startsWith("__") && !cats.includes(S.cat)) S.cat = "__all";   // группу сняли, пока касса была открыта
   const list = [["__all", "Все"], ...cats.map((x) => [x, x])];
   if (S.items.some((i) => i.rank !== null && i.rank !== undefined)) list.unshift(["__fav", "Частые"]);
   for (const [id, title] of list)
     c.append(el("button", { "aria-pressed": String(S.cat === id), onclick: () => { S.cat = id; S.q = ""; $("q").value = ""; drawChips(); drawTiles(); } }, title));
 }
 function visibleItems() {
-  if (S.q) { const words = norm(S.q).split(" ").filter(Boolean); return S.items.filter((i) => words.every((w) => i._n.includes(w))); }
+  if (S.q) {
+    // Сначала с ценой, среди них - те, что начинаются с набранного: «самса» - это «Самса с курицей», а не «Мини-самса».
+    const words = norm(S.q).split(" ").filter(Boolean), at = (i) => i._n.indexOf(words[0]);
+    return S.items.filter((i) => words.every((w) => i._n.includes(w))).sort((a, b) => hasPrice(b) - hasPrice(a) || at(a) - at(b));
+  }
   if (S.cat === "__fav") return S.items.filter((i) => i.rank !== null && i.rank !== undefined).sort((a, b) => a.rank - b.rank);
-  if (S.cat === "__all") return S.items;
-  return S.items.filter((i) => folderOf(i) === S.cat);
+  if (S.cat === "__all") return S.shown;
+  return S.shown.filter((i) => folderOf(i) === S.cat);
 }
 function drawTiles() {
   const t = $("tiles"); t.innerHTML = "";
@@ -330,10 +339,9 @@ function drawTiles() {
   if (!list.length) { drawState(S.q ? "По запросу «" + S.q + "» ничего не нашлось. Попробуйте часть названия или артикул." : "В этой группе пусто."); return; }
   for (const i of list.slice(0, MAX_TILES)) {
     const inCart = S.cart.find((c) => c.code === i.code);
-    const hasPrice = Number(i.price) > 0;
     t.append(el("button", { class: "tile", onclick: () => addItem(i.code) },
-      el("span", { class: "tn" }, i.name),
-      hasPrice ? el("span", { class: "tp" }, fmt(i.price) + " ₸ ", el("i", {}, "/ " + (i.unit || "шт"))) : el("span", { class: "noprice" }, "цена не задана"),
+      el("span", { class: "tn" }, String(i.name).replace(/п\/ф/g, "п/\u2060ф")),   // «п/ф» не рвётся на две строки
+      hasPrice(i) ? el("span", { class: "tp" }, fmt(i.price) + " ₸ ", el("i", {}, "/ " + (i.unit || "шт"))) : el("span", { class: "noprice" }, "цена не задана"),
       inCart ? el("span", { class: "cnt" }, fmtQty(inCart.qty)) : null));
   }
   if (list.length > MAX_TILES) t.append(el("div", { class: "state dim" }, "Показаны первые " + MAX_TILES + " из " + list.length + ". Уточните поиском или выберите группу."));

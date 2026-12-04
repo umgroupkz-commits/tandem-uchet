@@ -320,7 +320,8 @@ function loadItems() {
     S.itemsLoading = false;
     if (!r.ok || !Array.isArray(r.items)) { loadFailed('Список позиций не загрузился: ' + (r.offline ? 'нет связи с сервером' : (r.error || 'ошибка сервера'))); return; }
     S.items = r.items; S.itemsOk = true;
-    for (var i = 0; i < S.items.length; i++) S.items[i]._n = norm(S.items[i].name) + ' ' + (S.items[i].artikul || '');
+    // 0077: name2 - прежнее название (iiko): по нему тоже ищут
+    for (var i = 0; i < S.items.length; i++) S.items[i]._n = norm(S.items[i].name) + ' ' + norm(S.items[i].name2) + ' ' + (S.items[i].artikul || '');
     if (S.mode === 'takeout') mountSearch('tq', 'thint', 'tres', addTakeout);
     if (S.mode === 'position') mountSearch('sq', 'shint', 'sres', addSale);
     drawFav();
@@ -1043,11 +1044,11 @@ function parseFactoryRows(arr) {
   drawImportMap();
 }
 
+// Отчёт чужой программы пишет названия iiko, а на экране с 0077 - понятные: сверяем с обоими.
 function matchByName(name) {
-  var n = normAlias(name);
-  for (var i = 0; i < S.items.length; i++) {
-    if (normAlias(S.items[i].name) === n) return S.items[i].code;
-  }
+  var n = normAlias(name), i;
+  for (i = 0; i < S.items.length; i++) if (normAlias(S.items[i].name) === n) return S.items[i].code;
+  for (i = 0; i < S.items.length; i++) if (S.items[i].name2 && normAlias(S.items[i].name2) === n) return S.items[i].code;
   return '';
 }
 

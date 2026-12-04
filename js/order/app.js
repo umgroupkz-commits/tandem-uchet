@@ -1,7 +1,7 @@
 // Заявка точки на кухню на завтра (миграция 0038). Точка выбирает позиции только из своего меню,
 // до отсечки (по умолчанию 20:00 по времени Казахстана) заявку можно править; после — кухня печёт
 // по сводному плану, а заявка этого дня только читается.
-import { el, fmt, toast, debounce } from "../office/ui.js?v=37";
+import { el, fmt, toast, debounce } from "../office/ui.js?v=38";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
@@ -108,7 +108,7 @@ async function openDay(day) {
   if (!S.menu) {
     const it = await call("items", {});
     if (!it.ok) return failed(it.error || "Меню точки не загрузилось", () => openDay(day));
-    S.items = (it.items || []).map((i) => ({ ...i, _n: norm(i.name) + " " + norm(i.artikul) }));
+    S.items = (it.items || []).map((i) => ({ ...i, _n: norm(i.name) + " " + norm(i.name2) + " " + norm(i.artikul) }));   // 0077: и прежнее название (iiko)
     S.byCode = new Map(S.items.map((i) => [i.code, i])); S.menu = true;
   }
   const r = await call("order_get", day ? { for_date: day } : {});
@@ -171,7 +171,9 @@ function draw() {
     const fill = () => {
       res.innerHTML = "";
       const words = norm(S.q).split(" ").filter(Boolean); if (!words.length) return;
-      for (const i of S.items.filter((x) => words.every((w) => x._n.includes(w))).slice(0, 30))
+      // Сначала те, что начинаются с набранного: «самса» - это «Самса с курицей», а не «Мини-самса».
+      const at = (x) => x._n.indexOf(words[0]);
+      for (const i of S.items.filter((x) => words.every((w) => x._n.includes(w))).sort((a, b) => at(a) - at(b)).slice(0, 30))
         // Поиск очищается до add(): add() перерисовывает экран, и новое поле взяло бы из S.q прежний текст.
         res.append(el("button", { class: "sitem", onclick: () => { S.q = ""; search.value = ""; res.innerHTML = ""; add(i); } }, i.name, el("i", {}, i.unit || "")));
       if (!res.childNodes.length) res.append(el("div", { class: "dim", style: "padding:10px" }, "В меню точки такой позиции нет"));

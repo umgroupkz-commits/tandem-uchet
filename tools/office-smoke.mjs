@@ -1320,6 +1320,110 @@ SECTIONS.zamorozka = async (ctx) => {
   check("заморозка: покупное без техкарты - в акт не идёт, точкам заявленное 5 и 3", near(A3(sok), 0) && near(P3(sok), 5) && near(Q3(sok), 3), { p: P3(sok), q: Q3(sok) });
 };
 
+// 0077: «Название на кассе и в чеке» (items.sale_name): кассир, покупатель и отчёт точки видят понятное название, а
+// кухня, склад и техкарты - прежнее (iiko). Обновление из iiko меняет name и понятное название не трогает.
+SECTIONS.nazvanie = async (ctx) => {
+  const t = ctx.token;
+  const pin = process.env.TANDEM_OWNER_PIN || "";
+  if (!pin) { console.log("  пропуск: нужен TANDEM_OWNER_PIN (чек пробивается кодом)"); return; }
+  const day = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  const K = (action, p) => call(action, { pin, point_id: "zz_kassa", ...p });
+  const T = (action, p) => call(action, { pin, point_id: "zz_test", ...p });
+  const item = async (name, extra) => (await call("office_item_save", { token: t, name, item_type: "dish", unit_id: "шт", for_sale: true, price: 230, ...extra })).code;
+  const BASE = "ZZ_TEST_н Пирожки с картоф жарен№1", NICE = "ZZ_TEST_н Пирожок с картофелем жареный";
+  let r = await call("office_item_save", { token: t, name: BASE, item_type: "dish", unit_id: "шт", for_sale: true, price: 230, sale_name: "  " + NICE + "  " });
+  const pir = r.code;
+  const bul = await item("ZZ_TEST_н Булочка с маком1");
+  r = await call("office_item_get", { token: t, code: pir });
+  check("название: у новой позиции сохранилось, пробелы по краям убраны", r.ok && r.item.sale_name === NICE && r.item.name === BASE, r.item);
+  r = await call("office_item_save", { token: t, code: pir, note: "правка заметки" });
+  r = await call("office_item_get", { token: t, code: pir });
+  check("название: правка других полей его не трогает", r.item.sale_name === NICE, r.item);
+
+  // Касса и экран точки: понятное название, прежнее - рядом (поиск и импорт отчётов iiko ищут и по нему).
+  const menu = async (who, code, q) => ((await who("items", q ? { q } : {})).items || []).find((i) => i.code === code) || {};
+  let m = await menu(K, pir);
+  check("название: на кассе - понятное, прежнее приходит отдельно", m.name === NICE && m.name2 === BASE, m);
+  m = await menu(K, bul);
+  check("название: без понятного - прежнее, второго названия нет", m.name === "ZZ_TEST_н Булочка с маком1" && !("name2" in m), m);
+  check("название: поиск на сервере находит и по понятному, и по прежнему",
+    (await menu(K, pir, "картофелем жареный")).code === pir && (await menu(K, pir, "картоф жарен№1")).code === pir);
+
+  // Чек и отчёт кассы.
+  const u = crypto.randomUUID();
+  r = await K("check_save", { uid: u, date: day, seller: "ZZ_TEST_продавец", pay_kind: "cash", lines: [{ item_code: pir, qty: 2 }, { item_code: bul, qty: 1 }] });
+  const chk = ((await K("check_list", { date: day })).checks || []).find((c) => c.uid === u) || { lines: [] };
+  check("название: в чеке понятное", r.ok && (chk.lines.find((l) => l.item_code === pir) || {}).item_name === NICE, chk.lines);
+  r = await K("get_report", { date: day });
+  check("название: в отчёте дня понятное", (r.sales || []).some((s) => s.item_code === pir && s.item_name === NICE), r.sales);
+
+  // Отчёт точки руками: заборный лист и продажи.
+  const form = { date: "2024-05-06", comment: "ZZ_TEST_название", cash: 1150, sales: [{ item_code: pir, item_name: "подлог", qty: 5, price: 230 }],
+    takeout: [{ item_code: bul, issued: 3, returned: 1, price: 230 }] };
+  r = await T("save_report", form);
+  r = await T("get_report", { date: form.date });
+  check("название: в отчёте точки понятное, не присланное", (r.sales[0] || {}).item_name === NICE && (r.takeout[0] || {}).item_name === "ZZ_TEST_н Булочка с маком1", r);
+  // Переименовали позицию и отправили ту же форму ещё раз: это не правка сданного отчёта.
+  await call("office_item_save", { token: t, code: bul, sale_name: "ZZ_TEST_н Булочка с маком" });
+  await call("office_item_save", { token: t, code: pir, sale_name: NICE + " большой" });
+  r = await T("save_report", form);
+  r = await T("get_report", { date: form.date });
+  check("название: переименование не помечает сданный отчёт исправленным", r.report.edited_at === null && (r.sales[0] || {}).item_name === NICE + " большой"
+    && (r.takeout[0] || {}).item_name === "ZZ_TEST_н Булочка с маком", { e: r.report.edited_at, s: r.sales });
+  r = await T("save_report", { ...form, sales: [{ item_code: pir, qty: 6, price: 230 }] });
+  r = await T("get_report", { date: form.date });
+  check("название: а правка количества помечает", r.report.edited_at !== null, r.report.edited_at);
+  await call("office_item_save", { token: t, code: pir, sale_name: NICE });
+
+  // Заявка на кухню: у точки понятное, в плане кухни - прежнее (по нему пекут).
+  let fd = null;
+  for (let k = 2; k <= 9 && !fd; k++) {
+    const c = new Date(Date.now() + 5 * 3600e3 + k * 86400e3).toISOString().slice(0, 10);
+    const x = await call("office_stock_orders_report", { token: t, for_date: c });
+    if (x.ok && !x.locked && !(x.docs || []).length && !(x.plan || []).length) fd = c;
+  }
+  if (fd) {
+    r = await T("order_save", { for_date: fd, sent_by: "ZZ_TEST", lines: [{ item_code: pir, qty: 4 }] });
+    check("название: в заявке точки понятное", r.ok && r.order.lines[0].name === NICE, r);
+    const plan = (await call("office_stock_orders_report", { token: t, for_date: fd })).plan || [];
+    check("название: в плане кухни прежнее", (plan.find((p) => p.item_code === pir) || {}).name === BASE, plan);
+    r = await T("order_save", { for_date: fd, lines: [{ item_code: pir, qty: 1.5 }] });
+    check("название: в отказе заявки - то, что видит точка", r.ok === false && (r.error || "").includes(NICE), r);
+    await T("order_save", { for_date: fd, lines: [] });
+  } else console.log("  пропуск: нет дня без заявок");
+
+  // Бэк-офис: поиск и список.
+  r = await call("office_items_search", { token: t, q: "картофелем жареный" });
+  check("название: бэк-офис находит по понятному и отдаёт его в строке", (r.rows || []).some((x) => x.code === pir && x.name === BASE && x.sale_name === NICE), r.rows && r.rows.slice(0, 3));
+
+  // Две кнопки с одним названием на одной точке: предупреждение, а отчёт различает их кодом.
+  const p1 = await item("ZZ_TEST_н Плов из окорочков №1"), p2 = await item("ZZ_TEST_н Плов из окорочков№1");
+  for (const c of [p1, p2]) await call("office_item_prices_save", { token: t, code: c, prices: [{ point_id: "zz_kassa", price: 1000 }] });
+  r = await call("office_item_save", { token: t, code: p1, sale_name: "ZZ_TEST_н Плов с окорочком" });
+  check("название: единственное - без предупреждения", r.ok && !r.warn, r);
+  r = await call("office_item_save", { token: t, code: p2, sale_name: "ZZ_TEST_н плов с окорочком" });
+  check("название: то же у другой позиции этой точки - сохраняется с предупреждением", r.ok && (r.warn || "").includes(p1), r);
+  for (const c of [p1, p2]) await call("office_item_prices_save", { token: t, code: c, prices: [{ point_id: "zz_kassa", price: "" }] });
+  await call("office_item_save", { token: t, code: p2, sale_name: "ZZ_TEST_н Плов с окорочком" });
+  r = await T("save_report", { date: "2024-05-07", comment: "ZZ_TEST_название", cash: 2000, sales: [{ item_code: p1, qty: 1, price: 1000 }, { item_code: p2, qty: 1, price: 1000 }] });
+  r = await T("get_report", { date: "2024-05-07" });
+  check("название: одинаковые в одном отчёте различаются кодом", (r.sales || []).length === 2 && new Set(r.sales.map((s) => s.item_name)).size === 2
+    && r.sales.every((s) => s.item_name.startsWith("ZZ_TEST_н Плов с окорочком [")), r.sales);
+
+  r = await call("office_item_save", { token: t, code: pir, sale_name: "я".repeat(121) });
+  check("название: длиннее 120 знаков - отказ", r.ok === false && r.error === "validation", r);
+
+  // Обновление из iiko меняет прежнее название, понятное остаётся; очистили - снова прежнее.
+  if (process.env.TANDEM_SERVICE_KEY) {
+    r = await call("sync_items", { items: [{ c: pir, n: BASE + " новое", u: "шт", t: "DISH" }] });
+    m = await menu(K, pir);
+    check("название: обновление из iiko понятное не затирает", r.ok && m.name === NICE && m.name2 === BASE + " новое", { r, m });
+  }
+  await call("office_item_save", { token: t, code: pir, sale_name: "" });
+  m = await menu(K, pir);
+  check("название: очистили - на кассе снова прежнее", m.name.startsWith(BASE) && !("name2" in m), m);
+};
+
 // Единый вход (миграция 0029): служебный ключ и счётчик неверных кодов. Идёт последним:
 // раздел сам запирает вход по коду для служебной точки, замок снимает уборка теста.
 SECTIONS.gate = async () => {

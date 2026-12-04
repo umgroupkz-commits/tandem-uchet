@@ -1,10 +1,10 @@
-import { api, can } from "./api.js?v=37";
-import { el, fmt, toast, debounce, modal, confirmDlg, errText, saveFailed } from "./ui.js?v=37";
-import { loadXlsx } from "./stock.js?v=37";
-import { numInput, parseNum, numStr, fmtDate, fmtMoney } from "./inputs.js?v=37";
+import { api, can } from "./api.js?v=38";
+import { el, fmt, toast, debounce, modal, confirmDlg, errText, saveFailed } from "./ui.js?v=38";
+import { loadXlsx } from "./stock.js?v=38";
+import { numInput, parseNum, numStr, fmtDate, fmtMoney } from "./inputs.js?v=38";
 // hooks.editDoc ставит stock.js при загрузке (он уже импортирован выше ради loadXlsx): ссылка на приход
 // из карточки открывает тот же документ, что и журнал склада.
-import { hooks, stores, setStores } from "./stock-common.js?v=37";
+import { hooks, stores, setStores } from "./stock-common.js?v=38";
 
 const TYPES = { goods: "товар", dish: "блюдо", prepared: "полуфабрикат", service: "услуга" };
 let groups = [], state = { q: "", group_id: "", item_type: "", active: "true", page: 1 };
@@ -84,7 +84,7 @@ async function load() {
   table.append(el("tr", {}, ...["Код", "Название", "Код iiko", "Тип", "Ед.", "Группа", "Цена", ""].map((h, i) => el("th", { class: i === 6 ? "num" : "", title: i === 2 ? "Артикул позиции в iiko" : null }, h))));
   for (const it of r.rows) {
     table.append(el("tr", { class: "row" + (it.active ? "" : " off"), onclick: () => editItem(it.code) },
-      el("td", {}, it.code), el("td", {}, it.name), el("td", {}, it.artikul || ""), el("td", {}, TYPES[it.item_type] || it.item_type),
+      el("td", {}, it.code), el("td", {}, it.name, it.sale_name ? el("div", { class: "dim", style: "font-size:12px" }, "на кассе: " + it.sale_name) : null), el("td", {}, it.artikul || ""), el("td", {}, TYPES[it.item_type] || it.item_type),
       el("td", {}, it.unit_id || ""), el("td", { class: "dim" }, it.group_name || "—"), el("td", { class: "num" }, fmtMoney(it.price)),
       el("td", {}, it.for_sale ? el("span", { class: "tag ok" }, "продаётся") : null)));
   }
@@ -134,8 +134,13 @@ async function editItem(code) {
     costLabel.textContent = "Учётная цена сырья (за " + (f.unit_id.value || "ед.") + ")";
     if (origin) origin.hidden = costBox.hidden;
   };
+  // 0077: второе название - для кассы и чека. Сервер до 0077 его не знает: тогда поля нет и оно не уходит.
+  const saleKnown = !code || "sale_name" in item;
   m.root.append(el("div", { class: "grid2" },
     field("name", "Название", el("input", { value: item.name || "", readonly: ro })),
+    saleKnown ? field("sale_name", "Название на кассе и в чеке", el("input", { value: item.sale_name || "", readonly: ro, maxlength: 120,
+      placeholder: "пусто - как в «Названии»",
+      title: "Его видят кассир, покупатель в чеке и точка в отчёте и заявке. Кухня, склад и техкарты видят «Название». Обновление из iiko меняет «Название», а это поле не трогает." })) : null,
     field("artikul", "Код iiko (артикул)", el("input", { value: item.artikul || "", readonly: ro })),
     field("item_type", "Тип", select(TYPES, item.item_type, syncCost, ro)),
     field("unit_id", "Единица", select({ "шт": "шт", "кг": "кг", "л": "л", "порц": "порц" }, item.unit_id, syncCost, ro)),
@@ -249,6 +254,7 @@ async function editItem(code) {
     const p = { code: code || undefined, name: f.name.value, artikul: f.artikul.value, item_type: f.item_type.value, unit_id: f.unit_id.value,
       group_id: groupChanged ? f.group_id.value || null : undefined, price: n.price, pack_factor: n.pack_factor, pack_unit: f.pack_unit.value,
       pack_price: n.pack_price, note: f.note.value, cost_price: costChanged ? n.cost_price : undefined,
+      ...(saleKnown ? { sale_name: f.sale_name.value } : {}),
       active: f.active.checked, for_sale: f.for_sale.checked,
       ...(fiscalKnown ? { ntin: f.ntin.value.replace(/\s+/g, ""), gtin: f.gtin.value.replace(/\s+/g, ""), position_type: f.position_type.value } : {}) };
     // Кнопка выключена до ответа: второе нажатие новой позиции заводило дубль с другим кодом.
@@ -264,7 +270,8 @@ async function editItem(code) {
     await loadGroups(); drawTree(); load();
     // Цены по точкам привязаны к коду позиции, а у новой его до сохранения нет — поэтому
     // новая карточка сразу открывается снова, уже с таблицей цен (раньше — только со второго раза).
-    if (!code) { toast("Позиция создана — задайте цены по точкам"); editItem(r.code); } else toast("Сохранено");
+    if (!code) { toast("Позиция создана — задайте цены по точкам"); editItem(r.code); }
+    else if (r.warn) toast("Сохранено. " + r.warn, "bad"); else toast("Сохранено");
   }
 }
 
