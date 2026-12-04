@@ -1624,7 +1624,7 @@ begin
       order by id, deleted
     ),
     upd as (
-      update tandem.stores s set name = inc.name, organization_id = inc.org, active = not inc.deleted
+      update tandem.stores s set name = inc.name, organization_id = inc.org, active = s.active and not inc.deleted   /* 0078 */
       from inc where s.iiko_id = inc.id returning 1),
     ins as (
       insert into tandem.stores (id, name, organization_id, active, iiko_id)
