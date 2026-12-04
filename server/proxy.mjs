@@ -75,6 +75,11 @@ function serveSite(req, res) {
     if (!/text\/html/.test(String(req.headers.accept || ""))) return false;
     p = "/index.html";
   }
+  // Короткие адреса: /kassa, /test, /office. На сенсорном терминале каждая буква на счету, а «.html» ещё и забывают.
+  if (/^\/[a-z-]{2,20}$/.test(p) && fs.existsSync(path.join(SITE, p.slice(1) + ".html"))) {
+    res.writeHead(302, { location: p + ".html" + new URL(req.url, "http://x").search, "cache-control": "no-cache", ...PAGE_HEADERS });
+    return res.end(), true;
+  }
   if (p === "/config.js") {
     res.writeHead(200, { "content-type": TYPES[".js"], "cache-control": "no-cache", ...PAGE_HEADERS });
     return res.end(req.method === "HEAD" ? undefined : CONFIG_JS), true;
