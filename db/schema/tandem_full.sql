@@ -1,5 +1,5 @@
 -- Полный снимок схемы учёта Тандем KZ (схема tandem + функции public.tandem_*).
--- Снят из боевой базы каталогом PostgreSQL 2026-12-02 запросом db/schema/snapshot-query.sql
+-- Снят из боевой базы каталогом PostgreSQL 2026-12-04 запросом db/schema/snapshot-query.sql
 -- и собран tools/build-schema-snapshot.mjs. Данных не содержит.
 -- Назначение: поднять пустую базу на собственном сервере одной командой
 --   psql -v ON_ERROR_STOP=1 -f db/schema/tandem_full.sql
@@ -361,7 +361,8 @@ create table if not exists tandem.items (
   position_type smallint default 0 not null,
   gtin_source text,
   off_reason text,
-  off_at timestamp with time zone
+  off_at timestamp with time zone,
+  sale_name text
 );
 
 create table if not exists tandem.order_lines (
@@ -902,9 +903,10 @@ begin
         'price', price, 'artikul', artikul, 'iiko_code', iiko_code,
         'rank', rank, 'short', short, 'has_chart', has_chart,
         'pack_factor', pack_factor, 'pack_unit', pack_unit, 'pack_price', pack_price)
+        || case when name2 <> name then jsonb_build_object('name2', name2) else '{}'::jsonb end   /* 0077: прежнее название */
         order by category, name), '[]'::jsonb)
       from (
-        select i.code, i.name, i.category, tandem.group_label(i.group_id) as folder, i.unit,
+        select i.code, tandem.sale_title(i) as name, i.name as name2, i.category, tandem.group_label(i.group_id) as folder, i.unit,
                case when v_own then pp.price else coalesce(pp.price, i.price) end as price,
                i.artikul, i.iiko_code, r.rank,
                coalesce(r.in_short_list,false) as short,
@@ -923,7 +925,7 @@ begin
               else i.point_hint = any(v_scopes)
             end
           )
-          and (v_q = '' or i.name ilike '%' || v_q || '%')
+          and (v_q = '' or i.name ilike '%' || v_q || '%' or i.sale_name ilike '%' || v_q || '%')
         order by i.category, i.name
         limit 5000   -- было 1200: у Актау после включения штучных товаров 1231 позиция, хвост списка пропадал
       ) s));
@@ -1020,13 +1022,13 @@ begin
       select 1, e.ord, 'Расходы, ' || coalesce(nullif(left(btrim(e.x->>'purpose'), 40), ''), 'строка ' || e.ord) || ': сумма', e.x->>'amount'
         from jsonb_array_elements(v_exp) with ordinality e(x, ord)
       union all
-      select 2, t.ord * 10 + c.n, 'Заборный лист, ' || coalesce(i.name, left(btrim(t.x->>'item_name'), 40)) || ': ' || c.label, c.val
+      select 2, t.ord * 10 + c.n, 'Заборный лист, ' || coalesce(tandem.sale_title(i), left(btrim(t.x->>'item_name'), 40)) || ': ' || c.label, c.val
         from jsonb_array_elements(v_tko) with ordinality t(x, ord)
         left join tandem.items i on i.code = nullif(btrim(t.x->>'item_code'), '')
         cross join lateral (values (1, 'выдано'::text, t.x->>'issued'), (2, 'остаток', t.x->>'returned'), (3, 'цена', t.x->>'price')) c(n, label, val)
        where coalesce(i.name, nullif(btrim(t.x->>'item_name'), '')) is not null
       union all
-      select 3, s.ord * 10 + c.n, 'Продажи, ' || coalesce(i.name, left(btrim(s.x->>'item_name'), 40)) || ': ' || c.label, c.val
+      select 3, s.ord * 10 + c.n, 'Продажи, ' || coalesce(tandem.sale_title(i), left(btrim(s.x->>'item_name'), 40)) || ': ' || c.label, c.val
         from jsonb_array_elements(v_sal) with ordinality s(x, ord)
         left join tandem.items i on i.code = nullif(btrim(s.x->>'item_code'), '')
         cross join lateral (values (1, 'количество'::text, s.x->>'qty'), (2, 'цена', s.x->>'price'), (3, 'цена прейскуранта', s.x->>'price_list')) c(n, label, val)
@@ -1083,7 +1085,8 @@ begin
     from jsonb_array_elements(v_exp) e
     where coalesce(tandem.to_num(e->>'amount'), 0) > 0;
 
-    -- Название строки с кодом — из справочника, а не из запроса: текст точки уходит на экран собственника.
+    -- Название строки с кодом — из справочника (0077: понятное, как на кассе), а не из запроса: текст точки
+    -- уходит на экран собственника.
     -- Одна позиция дважды складывается в одну строку (название в отчёте уникально); два кода с одним
     -- названием различаются кодом в скобках, как в отчёте кассы.
     delete from tandem.takeout_lines where report_id = v_id;
@@ -1091,7 +1094,7 @@ begin
     select v_id, g.code,
            case when g.code is not null and count(*) over (partition by g.name) > 1 then g.name || ' [' || g.code || ']' else g.name end,
            g.unit, g.issued, g.returned, g.price
-      from (select i.code, coalesce(i.name, left(nullif(btrim(t->>'item_name'), ''), 200)) as name,
+      from (select i.code, coalesce(tandem.sale_title(i), left(nullif(btrim(t->>'item_name'), ''), 200)) as name,
                    min(coalesce(i.unit, left(nullif(btrim(t->>'unit'), ''), 20), 'шт')) as unit,
                    sum(coalesce(tandem.to_num(t->>'issued'), 0)) as issued,
                    sum(coalesce(tandem.to_num(t->>'returned'), 0)) as returned,
@@ -1110,7 +1113,7 @@ begin
                    case when count(*) = 1 then max(s.price)
                         else round(sum(s.qty * s.price) / nullif(sum(s.qty) filter (where s.price is not null), 0), 2) end as price,
                    max(s.price_list) as price_list
-              from (select i.code, coalesce(i.name, left(nullif(btrim(x->>'item_name'), ''), 200)) as name,
+              from (select i.code, coalesce(tandem.sale_title(i), left(nullif(btrim(x->>'item_name'), ''), 200)) as name,
                            coalesce(tandem.to_num(x->>'qty'), 0) as qty,
                            tandem.to_num(x->>'price') as price, tandem.to_num(x->>'price_list') as price_list
                       from jsonb_array_elements(v_sal) x
@@ -2865,7 +2868,7 @@ begin
               where not tandem.num_ok(x->>'qty') or not tandem.num_ok(x->>'price')
                  or coalesce(tandem.to_num(x->>'qty'), 0) <= 0 or coalesce(tandem.to_num(x->>'price'), 0) < 0) then
     return jsonb_build_object('ok', false, 'error', 'Количество должно быть больше нуля, цена — не меньше нуля'); end if;
-  select string_agg(coalesce(x->>'item_code', '—'), ', ') into v_bad
+  select string_agg(coalesce((select tandem.sale_title(o) from tandem.items o where o.code = x->>'item_code'), x->>'item_code', '—'), ', ') into v_bad   /* 0077 */
     from jsonb_array_elements(payload->'lines') x
     left join tandem.items i on i.code = x->>'item_code' and i.active and i.for_sale
    where i.code is null;
@@ -2941,7 +2944,7 @@ begin
 
   -- K2: у точки со своими ценами цена по умолчанию (i.price) не подставляется — ни в цену, ни в прейскурант.
   insert into tandem.check_lines (check_id, item_code, item_name, qty, price, price_list)
-    select v_id, i.code, i.name, tandem.to_num(x->>'qty'),
+    select v_id, i.code, tandem.sale_title(i), tandem.to_num(x->>'qty'),   /* 0077 */
            coalesce(tandem.to_num(x->>'price'), pp.price, case when not v_own then i.price end, 0),
            case when v_own then pp.price else coalesce(pp.price, i.price) end
       from jsonb_array_elements(payload->'lines') with ordinality t(x, ord)
@@ -6026,6 +6029,7 @@ declare
   v_types text[];   -- items_search: типы позиций
   v_store uuid;     -- items_search: склад, остаток на котором отдаётся в stock_qty (S6-1)
   v_art   boolean;  -- items_lookup_list: режим файла остатков - сначала артикул (S-R3 4)
+  v_same  text;     -- 0077: item_save - кто ещё так называется на тех же точках
 begin
   -- Себестоимость отдельным действием: карточка товара обходится без пересчёта дерева,
   -- а экран техкарт спрашивает цену ингредиента точечно.
@@ -6116,13 +6120,13 @@ begin
       v_store := null;
     end if;
     with f as (
-      select i.code, i.name, i.artikul, i.item_type, i.unit_id, i.group_id, i.active, i.for_sale, i.price,
+      select i.code, i.name, i.sale_name, i.artikul, i.item_type, i.unit_id, i.group_id, i.active, i.for_sale, i.price,
              sb.qty as stock_qty,
              case when v_q = '' then 3
-                  when lower(i.name) = lower(v_q) or lower(coalesce(i.artikul, '')) = lower(v_q) or i.code = v_q then 0
-                  when i.name ilike tandem.like_escape(v_q) || '%' then 1
+                  when lower(i.name) = lower(v_q) or lower(coalesce(i.artikul, '')) = lower(v_q) or i.code = v_q or lower(i.sale_name) = lower(v_q) then 0
+                  when i.name ilike tandem.like_escape(v_q) || '%' or i.sale_name ilike tandem.like_escape(v_q) || '%' then 1
                   when not exists (select 1 from unnest(v_words) w where not exists (
-                         select 1 from regexp_split_to_table(lower(i.name), '[^0-9a-zA-Zа-яА-ЯёЁәӘғҒқҚңҢөӨұҰүҮһҺіІ]+') nw
+                         select 1 from regexp_split_to_table(lower(concat_ws(' ', i.name, i.sale_name)), '[^0-9a-zA-Zа-яА-ЯёЁәӘғҒқҚңҢөӨұҰүҮһҺіІ]+') nw
                           where nw like tandem.like_escape(w) || '%')) then 2
                   else 3 end as rk
       from tandem.items i
@@ -6131,6 +6135,7 @@ begin
       where (v_q = '' or i.code = v_q
              or not exists (select 1 from unnest(v_words) w
                              where not (i.name ilike '%' || tandem.like_escape(w) || '%'
+                                        or coalesce(i.sale_name, '') ilike '%' || tandem.like_escape(w) || '%'   /* 0077 */
                                         or coalesce(i.artikul, '') ilike '%' || tandem.like_escape(w) || '%')))
         and (nullif(payload->>'group_id','') is null or i.group_id = (payload->>'group_id')::uuid)
         and (nullif(payload->>'item_type','') is null or i.item_type = payload->>'item_type')
@@ -6158,7 +6163,7 @@ begin
        order by dl.item_code, d.doc_date desc, d.posted_at desc nulls last
     )
     select (select count(*) from f),
-           (select coalesce(jsonb_agg(jsonb_build_object('code', pg.code, 'name', pg.name, 'artikul', pg.artikul,
+           (select coalesce(jsonb_agg(jsonb_build_object('code', pg.code, 'name', pg.name, 'sale_name', pg.sale_name, 'artikul', pg.artikul,
                      'item_type', pg.item_type, 'unit_id', pg.unit_id, 'group_id', pg.group_id, 'group_name', g.name,
                      'active', pg.active, 'for_sale', pg.for_sale, 'price', pg.price,
                      'last_price', lp.price, 'last_price_date', lp.doc_date)
@@ -6242,7 +6247,7 @@ begin
     end if;
     select * into k from tandem.item_cost(v_code, current_date);
     return jsonb_build_object('ok', true,
-      'item', (select jsonb_build_object('code', i.code, 'name', i.name, 'artikul', i.artikul,
+      'item', (select jsonb_build_object('code', i.code, 'name', i.name, 'sale_name', i.sale_name, 'artikul', i.artikul,
                  'item_type', i.item_type, 'unit_id', i.unit_id, 'group_id', i.group_id,
                  'group_name', g.name, 'active', i.active, 'for_sale', i.for_sale, 'price', i.price,
                  'note', i.note, 'pack_factor', i.pack_factor, 'pack_unit', i.pack_unit,
@@ -6269,6 +6274,9 @@ begin
     -- Имя обязательно только при создании: правка меняет ровно те поля, что переданы,
     -- иначе точечное «поставить учётную цену» требовало бы тащить с собой всю карточку.
     if v_code is null and v_name = '' then return tandem.err('validation', 'Название позиции пустое'); end if;
+    -- 0077: название на кассе и в чеке; пустое снимает - тогда на кассе прежнее
+    if length(btrim(coalesce(payload->>'sale_name', ''))) > 120 then
+      return tandem.err('validation', 'Название на кассе - не длиннее 120 знаков'); end if;
     -- 0054: НТИН и GTIN - цифры (пустое снимает), вид позиции в чеке: 0 товар, 2 услуга
     if coalesce(btrim(payload->>'ntin'), '') !~ '^([0-9]{8,14})?$' then
       return tandem.err('validation', 'НТИН - только цифры, от 8 до 14'); end if;
@@ -6384,7 +6392,14 @@ begin
         position_type = case when payload ? 'position_type' then coalesce(nullif(payload->>'position_type', '')::smallint, 0) else position_type end
        where code = v_code;
     end if;
-    return jsonb_build_object('ok', true, 'code', v_code);
+    if payload ? 'sale_name' then
+      update tandem.items set sale_name = nullif(btrim(payload->>'sale_name'), '') where code = v_code;
+    end if;
+    -- 0077: две кнопки с одним названием на одной кассе - сохраняем, но говорим
+    v_same := case when payload ? 'sale_name' or v_name <> '' then tandem.sale_title_same(v_code) end;
+    return jsonb_build_object('ok', true, 'code', v_code)
+      || case when v_same is not null then jsonb_build_object('warn', 'На кассе так же называется ' || v_same || ' - кассир увидит две одинаковые кнопки')
+              else '{}'::jsonb end;
   end if;
 
   if action = 'item_prices_save' then
@@ -7884,7 +7899,7 @@ AS $function$
     'cutoff', coalesce((select value from tandem.settings where key = 'orders_cutoff'), '20:00'),
     'tomorrow', tandem.local_now()::date + 1,
     'order', (select jsonb_build_object('sent_by', o.sent_by, 'comment', o.comment, 'updated_at', o.updated_at,
-        'lines', (select coalesce(jsonb_agg(jsonb_build_object('item_code', l.item_code, 'name', i.name, 'unit', i.unit_id, 'qty', l.qty) order by i.name), '[]'::jsonb)
+        'lines', (select coalesce(jsonb_agg(jsonb_build_object('item_code', l.item_code, 'name', tandem.sale_title(i), 'unit', i.unit_id, 'qty', l.qty) order by tandem.sale_title(i)), '[]'::jsonb)
                     from tandem.order_lines l join tandem.items i on i.code = l.item_code where l.order_id = o.id))
       from tandem.orders o where o.point_id = p_point and o.for_date = p_for_date))
 $function$
@@ -7964,19 +7979,19 @@ begin
               where coalesce(x->>'qty', '') !~ '^[0-9]+([.][0-9]+)?$' or (x->>'qty')::numeric <= 0
                  or nullif(btrim(coalesce(x->>'item_code', '')), '') is null) then
     return jsonb_build_object('ok', false, 'error', 'В каждой строке — позиция и количество больше нуля'); end if;
-  select string_agg(coalesce(i.name, x->>'item_code'), ', ') into v_bad
+  select string_agg(coalesce((select tandem.sale_title(o) from tandem.items o where o.code = x->>'item_code'), x->>'item_code'), ', ') into v_bad   /* 0077 */
     from jsonb_array_elements(payload->'lines') x
     left join tandem.items i on i.code = x->>'item_code' and i.active and i.for_sale
    where i.code is null;
   if v_bad is not null then return jsonb_build_object('ok', false, 'error', 'Позиции нет в продаже: ' || v_bad); end if;
   -- 0066 (находка 13): только позиции из меню этой точки - тот же отбор, что у экрана заявки (действие items)
-  select string_agg(i.name, ', ' order by i.name) into v_bad
+  select string_agg(tandem.sale_title(i), ', ' order by tandem.sale_title(i)) into v_bad
     from jsonb_array_elements(payload->'lines') x join tandem.items i on i.code = x->>'item_code'
    where not tandem.point_menu_ok(p_point, i.code);
   if v_bad is not null then
     return jsonb_build_object('ok', false, 'error', 'Этих позиций нет в меню точки: ' || v_bad || '. Обновите страницу заявки'); end if;
   -- Штучное — только целыми: полтора беляша не испечь.
-  select string_agg(i.name, ', ') into v_bad
+  select string_agg(tandem.sale_title(i), ', ') into v_bad
     from jsonb_array_elements(payload->'lines') x join tandem.items i on i.code = x->>'item_code'
    where i.unit_id in ('шт', 'порц') and (x->>'qty')::numeric <> trunc((x->>'qty')::numeric);
   if v_bad is not null then return jsonb_build_object('ok', false, 'error', 'Штучные позиции — только целым числом: ' || v_bad); end if;
@@ -8704,9 +8719,9 @@ AS $function$
            r.cash_open, r.cash_handed, r.cash_counted, r.comment,
            (select jsonb_agg(jsonb_build_array(e.purpose, e.amount, e.receipt_no) order by e.purpose, e.amount, e.receipt_no)
               from tandem.cash_expenses e where e.report_id = r.id),
-           (select jsonb_agg(jsonb_build_array(t.item_code, t.item_name, t.unit, t.issued, t.returned, t.price) order by t.item_name)
+           (select jsonb_agg(jsonb_build_array(t.item_code, case when t.item_code is null then t.item_name end, t.unit, t.issued, t.returned, t.price) order by t.item_code, t.item_name)
               from tandem.takeout_lines t where t.report_id = r.id),
-           (select jsonb_agg(jsonb_build_array(s.item_code, s.item_name, s.qty, s.price, s.price_list) order by s.item_name)
+           (select jsonb_agg(jsonb_build_array(s.item_code, case when s.item_code is null then s.item_name end, s.qty, s.price, s.price_list) order by s.item_code, s.item_name)
               from tandem.sale_lines s where s.report_id = r.id))
     from tandem.daily_reports r where r.id = p_id
 $function$
@@ -8966,6 +8981,33 @@ begin
   return jsonb_build_object('ok', true, 'status', 'posted', 'doc_id', v_id, 'number', v_num,
                             'warnings', v_res->'warnings');
 end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.sale_title_same(p_code text)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select string_agg('«' || o.name || '» (код ' || o.code || ')', ', ' order by o.code)
+    from tandem.items me join tandem.items o
+      on o.code <> me.code and o.active and o.for_sale and lower(tandem.sale_title(o)) = lower(tandem.sale_title(me))
+   where me.code = p_code and me.active and me.for_sale
+     and exists (select 1 from tandem.item_prices a
+                   join tandem.item_prices b on b.point_id = a.point_id and b.item_code = o.code
+                   join tandem.points p on p.id = a.point_id and (p.active or p.id like 'zz\_%')
+                  where a.item_code = me.code)
+$function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.sale_title(i tandem.items)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select coalesce(nullif(btrim((i).sale_name), ''), (i).name)
+$function$
 ;
 
 CREATE OR REPLACE FUNCTION tandem.sale_touch_items(p_store uuid, p_date date, p_items text[])
