@@ -10,8 +10,10 @@ foreach ($p in $d, "$d\kopii", "$d\klyuch", "$d\obrazy") { [void](New-Item -Item
 & icacls $d /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${env:USERNAME}:(OI)(CI)F" | Out-Null
 $k = "$d\klyuch\tandem_rezerv"
 if (-not (Test-Path $k)) { & 'C:\Program Files\OpenSSH\ssh-keygen.exe' -q -t ed25519 -f $k -N '""' -C tandem-rezerv-acer }
-# ssh не берёт ключ, который может прочитать кто-то ещё
+# ssh от SYSTEM не берёт ключ, если его владелец - обычный пользователь или у того есть к нему доступ
 & icacls $k /inheritance:r /grant:r 'SYSTEM:F' '*S-1-5-32-544:F' | Out-Null
+& icacls $k /remove:g $env:USERNAME | Out-Null
+& icacls $k /setowner '*S-1-5-32-544' | Out-Null
 'ключ для рабочего сервера:'; (Get-Content "$k.pub").Trim()
 
 $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File $d\zabrat.ps1"

@@ -34,6 +34,7 @@ else
   mkdir -p kod kod/site && tar -xf kod.tar -C kod
   cp -r kod/app.js kod/js kod/vendor kod/*.html kod/*.css kod/site/
   cp kod/server/zapas/docker-compose.yml docker-compose.yml
+  chmod -R a+rX kod; chmod a+x "$R"   # код читает пользователь node; копия базы и .env остаются только у root
   # Последняя строка с тем же именем побеждает: плашка с временем копии
   { cat env; echo; echo "SITE_BADGE=ЗАПАСНОЙ СЕРВЕР. Данные на $(cat snyato)"; } > .env
   docker compose --env-file .env up -d --wait db
