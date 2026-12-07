@@ -41,6 +41,15 @@ else
   t "база поднята, версия кода $(cat versiya)"
   # Копия полная - схема и данные вместе: снимок схемы в репозитории может отставать от базы на последнюю миграцию
   docker compose --env-file .env exec -T db pg_restore -U tandem -d tandem --no-owner --exit-on-error --single-transaction < tandem.dump
+  # Снимок копии и метка пуска - для возврата (server/zapas/vernut.sh): по снимку видно, кто что менял после копии. Снимок -
+  # из кода копии (он под её схему), нет его там - из C:\tandem-rezerv. Не снялся - запасной поднимается всё равно: в аварию он
+  # важнее, возврат тогда пойдёт по времени (только метка).
+  b=kod/server/zapas/baza.sql; [ -f "$b" ] || b="$W/baza.sql"
+  if ! { [ -f "$b" ] && docker compose --env-file .env exec -T db psql -U tandem -d tandem -q -v ON_ERROR_STOP=1 -v copy="$(cat snyato)" < "$b"; }; then
+    echo "  ВНИМАНИЕ: снимок копии для возврата не снялся - возврат пойдёт по времени"
+    docker compose --env-file .env exec -T db psql -U tandem -d tandem -q -c "insert into tandem.settings (key, value)
+      values ('zapas_start', now()::text), ('zapas_copy', '$(cat snyato)') on conflict (key) do update set value = excluded.value" || true
+  fi
   t "данные восстановлены"
   docker compose --env-file .env up -d uchet-proxy
 fi

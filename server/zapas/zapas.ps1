@@ -1,12 +1,14 @@
 ﻿# Запасной сервер учёта Тандема на Acer: включить, выключить, посмотреть. Запускать на Acer (или по ssh) от Andrew.
 #   zapas.ps1 proverka   поднять из последней копии и проверить, наружу НЕ открывать (учебная тревога), потом выключить
 #   zapas.ps1 pusk       авария: поднять и открыть публичный адрес, напечатать его
-#   zapas.ps1 stop       закрыть адрес, снять базу запасного в iz-zapasnogo и выключить (дальше - «Возврат» в server/README.md)
+#   zapas.ps1 stop       закрыть адрес, снять базу запасного и выгрузку для переноса в iz-zapasnogo и выключить
+#                        (дальше - «Возврат на рабочий сервер» в server/README.md)
+#   zapas.ps1 vygruzit [-Imya zapas-ГГГГММДД-ЧЧММ] [-S "ГГГГ-ММ-ДД ЧЧ:ММ"]   снять выгрузку для переноса заново из дампа
 #   zapas.ps1 chto       что сейчас: копии, работает ли, открыт ли адрес
 # Авария - это когда рабочий сервер не отвечает и быстро не вернётся. Два сервера разом работать не должны: продажи
 # разойдутся по двум базам. Поэтому pusk сначала сам спрашивает рабочий сервер и при живом ответе отказывает (-VsyoRavno - решение владельца).
 # Файл в UTF-8 с BOM: иначе PowerShell 5.1 портит кириллицу.
-param([ValidateSet('proverka', 'pusk', 'stop', 'chto')][string]$Chto = 'chto', [switch]$VsyoRavno)
+param([ValidateSet('proverka', 'pusk', 'stop', 'chto', 'vygruzit')][string]$Chto = 'chto', [switch]$VsyoRavno, [string]$Imya, [string]$S)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $d = 'C:\tandem-rezerv'
@@ -86,4 +88,14 @@ switch ($Chto) {
         'Коды и PIN прежние. Когда рабочий вернётся: сначала zapas.ps1 stop, потом «Возврат» в server/README.md.'
     }
     'stop' { Pogasit; 'запасной выключен, публичный адрес закрыт' }
+    'vygruzit' {
+        $a = @('-d', 'tandem-rezerv', '-u', 'root', '--', 'bash', '/mnt/c/tandem-rezerv/vygruzit.sh')
+        if ($Imya) { $a += $Imya }
+        if ($S) { $a += @('--s', $S) }
+        $ErrorActionPreference = 'Continue'
+        $o = & wsl.exe @a 2>&1; $kod = $LASTEXITCODE
+        $o | ForEach-Object { "$_" }
+        if (-not (Rabotaet)) { & wsl.exe --terminate tandem-rezerv 2>&1 | Out-Null }
+        if ($kod -ne 0) { throw 'выгрузка для переноса не снялась' }
+    }
 }
