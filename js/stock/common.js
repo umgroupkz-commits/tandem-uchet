@@ -1,6 +1,6 @@
-import { api, session, LONG_MS } from "../office/api.js?v=41";
-import { el, fmt, toast, debounce, today } from "../office/ui.js?v=41";
-import { fmtMoney, fmtDate } from "../office/inputs.js?v=41";
+import { api, session, LONG_MS } from "../office/api.js?v=42";
+import { el, fmt, toast, debounce, today } from "../office/ui.js?v=42";
+import { fmtMoney, fmtDate } from "../office/inputs.js?v=42";
 
 // ---------------------------------------------------------------- единый слой вызовов
 // Экраны склада не разбирают ответ сервера сами: ask() возвращает уже удачный ответ,

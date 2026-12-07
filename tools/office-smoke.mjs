@@ -2835,6 +2835,9 @@ SECTIONS.corders = async (ctx) => {
   ctx.corderItems = { pie, bel };
 };
 
+// 0079: заказы клиентов пекутся на кухне, как заявки точек: сначала готовое со склада кухни (заморозка), в акт - только нехватка,
+// на склад точки выдачи - перемещение всего заказанного. Раньше акт ставился на склад точки (у магазина там нет сырья) и
+// морозилку не смотрел.
 SECTIONS.corders_kitchen = async (ctx) => {
   if (!(await botKeyOk("corders_kitchen"))) return;
   const t = ctx.token;
@@ -2849,9 +2852,16 @@ SECTIONS.corders_kitchen = async (ctx) => {
   }
   if (!d) { console.log("  пропуск: нет дня без настоящих документов плана"); return; }
   let r = await call("office_store_save", { token: t, name: "ZZ_TEST_склад кассы кухни", point_id: "zz_kassa", is_default: true }); const S = r.id;
+  r = await call("office_store_save", { token: t, name: "ZZ_TEST_кухня заказов" }); const K = r.id;
+  r = await call("office_counteragent_save", { token: t, name: "ZZ_TEST_поставщик кухни заказов", kind: "supplier" }); const SUP = r.id;
   r = await call("office_item_save", { token: t, name: "ZZ_TEST_мука кухни", item_type: "goods", unit_id: "кг" }); const muka = r.code;
   r = await call("office_item_save", { token: t, name: "ZZ_TEST_пирог кухни", item_type: "dish", unit_id: "кг", for_sale: true, price: 1600 }); const pie = r.code;
   r = await call("office_chart_save", { token: t, code: pie, date_from: "2020-01-01", output_amount: 1, lines: [{ ingredient_code: muka, brutto: 0.5, netto: 0.5, output: 0.5 }] });
+  r = await call("office_doc_save", { token: t, doc_type: "invoice_in", doc_date: "2024-02-01", store_to: K, counteragent_id: SUP, lines: [{ item_code: muka, qty: 20, price: 100 }] });
+  await call("office_doc_post", { token: t, id: r.id });
+  // в морозилке кухни 0,5 кг пирога
+  r = await call("office_doc_save", { token: t, doc_type: "production", doc_date: "2024-02-02", store_from: K, lines: [{ item_code: pie, qty: 0.5 }] });
+  await call("office_doc_post", { token: t, id: r.id });
   await call("office_cmenu_save", { token: t, item_code: pie, title_ru: "ZZ_TEST_Пирог кухни", unit_label: "кг", price: 4500, min_qty: 1, step: 0.5, ready_kind: "fresh" });
   await call("office_cmenu_check", { token: t, item_code: pie, price: 4500 });
   const menu = await call("bot_menu", {});
@@ -2863,35 +2873,62 @@ SECTIONS.corders_kitchen = async (ctx) => {
     await call("corder_status", { pin, point_id: "zz_kassa", seller: "ZZ_TEST_продавец", id: x.order.id, to: "confirmed" });
     return x.order;
   };
+  const rep = () => call("office_stock_orders_report", { token: t, for_date: d, store_id: K });
+  const make = () => call("office_corder_docs_save", { token: t, for_date: d, store_id: K });
+  const lines = async (doc) => { const z = doc && (await call("office_doc_get", { token: t, id: doc.id })).doc; return z || { lines: [] }; };
+  const qty = (z, c) => Number(((z.lines || []).find((l) => l.item_code === c) || {}).qty || 0);
   const o1 = await mk(2);
-  r = await call("office_stock_orders_report", { token: t, for_date: d });
+  r = await rep();
   const c = (r.clients || []).find((x) => x.item_code === pie) || {};
   check("кухня: в плане колонка «Клиенты» — 2 кг пирога", r.ok && near(c.qty, 2) && near(c.in_act || 0, 0) && c.has_chart, c);
   check("кухня: заказ в списке дня, ещё не в акте", (r.client_orders || []).some((o) => o.id === o1.id && o.in_act === false), r.client_orders);
-  r = await call("office_corder_docs_save", { token: t, for_date: d });
-  check("кухня: акт по заказам клиентов создан", r.ok && r.made === 1, r);
-  r = await call("office_stock_orders_report", { token: t, for_date: d });
-  check("кухня: акт виден в документах плана, заявки точек не заперты", r.ok && r.docs.some((x) => /\/clients-zz_kassa-1$/.test(x.source_id)) && r.locked === false, { docs: r.docs, locked: r.locked });
+  r = await make();
+  check("кухня: по заказу созданы акт на кухне и перемещение в точку", r.ok && r.made === 2, r);
+  r = await rep();
+  const act1 = r.docs.find((x) => /\/clients-zz_kassa-1\/act$/.test(x.source_id)), tr1 = r.docs.find((x) => /\/clients-zz_kassa-1$/.test(x.source_id));
+  const A1 = await lines(act1), T1 = await lines(tr1);
+  check("кухня: акт на складе кухни - только нехватка, 1,5 кг (0,5 взято из морозилки)",
+    act1 && act1.doc_type === "production" && A1.store_from === K && near(qty(A1, pie), 1.5), { act1, store: A1.store_from, q: qty(A1, pie) });
+  check("кухня: перемещение кухня → склад точки на все 2 кг", tr1 && tr1.doc_type === "transfer" && T1.store_from === K && T1.store_to === S && near(qty(T1, pie), 2),
+    { tr1, from: T1.store_from, to: T1.store_to, q: qty(T1, pie) });
+  check("кухня: документы заказов не запирают заявки точек", r.locked === false, r.locked);
   check("кухня: заказ отмечен «в акте»", (r.client_orders || []).some((o) => o.id === o1.id && o.in_act === true), null);
   const o2 = await mk(1);
-  r = await call("office_stock_orders_report", { token: t, for_date: d });
+  r = await rep();
   check("кухня: поздний заказ — «после акта»", (r.client_orders || []).some((o) => o.id === o2.id && o.in_act === false), null);
-  r = await call("office_corder_docs_save", { token: t, for_date: d });
-  check("кухня: дополнительный акт только на поздний заказ", r.ok && r.made === 1, r);
-  r = await call("office_stock_orders_report", { token: t, for_date: d });
-  const act2 = r.docs.find((x) => /\/clients-zz_kassa-2$/.test(x.source_id));
-  const doc = act2 && await call("office_doc_get", { token: t, id: act2.id });
-  check("кухня: во втором акте 1 кг", doc && doc.ok && near((doc.doc.lines.find((l) => l.item_code === pie) || {}).qty, 1), doc && doc.doc && doc.doc.lines);
-  r = await call("office_corder_docs_save", { token: t, for_date: d });
-  check("кухня: повтор без новых заказов — актов не добавилось", r.ok && r.made === 0, r);
-  r = await call("office_doc_delete", { token: t, id: act2.id });
-  check("кухня: черновик второго акта удалён", r.ok, r);
-  r = await call("office_stock_orders_report", { token: t, for_date: d });
-  check("кухня: после удаления акта заказ снова «после акта»", (r.client_orders || []).some((o) => o.id === o2.id && o.in_act === false), r.client_orders);
-  r = await call("office_corder_docs_save", { token: t, for_date: d });
-  check("кухня: акт создаётся заново, номер не конфликтует", r.ok && r.made === 1, r);
+  r = await make();
+  check("кухня: по позднему заказу - свои акт и перемещение", r.ok && r.made === 2, r);
+  r = await rep();
+  const act2 = r.docs.find((x) => /\/clients-zz_kassa-2\/act$/.test(x.source_id)), tr2 = r.docs.find((x) => /\/clients-zz_kassa-2$/.test(x.source_id));
+  const A2 = await lines(act2), T2 = await lines(tr2);
+  check("кухня: морозилку уже обещали первому заказу - во втором акте весь 1 кг", near(qty(A2, pie), 1) && near(qty(T2, pie), 1), { a: qty(A2, pie), t: qty(T2, pie) });
+  r = await make();
+  check("кухня: повтор без новых заказов — документов не добавилось", r.ok && r.made === 0, r);
+  r = await call("office_doc_delete", { token: t, id: tr2.id });
+  check("кухня: черновик второго перемещения удалён", r.ok, r);
+  r = await rep();
+  check("кухня: без перемещения заказ снова «после акта»", (r.client_orders || []).some((o) => o.id === o2.id && o.in_act === false), r.client_orders);
+  r = await make();
+  const r2 = await rep();
+  check("кухня: документы созданы заново, лишний акт не остался", r.ok && r.made === 2
+    && r2.docs.filter((x) => /\/clients-zz_kassa-\d+\/act$/.test(x.source_id)).length === 2 && r2.docs.filter((x) => /\/clients-zz_kassa-\d+$/.test(x.source_id)).length === 2,
+    { r, docs: r2.docs.map((x) => x.source_id) });
   r = await call("corder_edit", { pin, point_id: "zz_kassa", seller: "ZZ_TEST_продавец", id: o2.id, lines: [{ item_code: pie, qty: 3 }] });
   check("кухня: строки заказа в акте не правятся", r.ok === false && r.error === "validation", r);
+  // Заявки точек на тот же день видят, что морозилку обещали заказам клиентов
+  r = await call("order_save", { pin, point_id: "zz_test", for_date: d, sent_by: "ZZ_TEST", lines: [{ item_code: pie, qty: 1 }] });
+  const p = ((await rep()).plan || []).find((x) => x.item_code === pie) || {};
+  check("кухня: план заявок не берёт со склада то, что уже обещано клиентам", r.ok && near(p.stock, 0) && near(p.bake, 1), p);
+  // Документы заказов проводятся: на кухне списано сырьё только на выпеченное, точка получила всё
+  const bal = async (store, code) => { const b = await call("office_stock_balances", { token: t, store_id: store, only_nonzero: false });
+    const row = (b.rows || []).find((x) => x.item_code === code); return row ? Number(row.qty) : 0; };
+  const docs = (await rep()).docs.filter((x) => /\/clients-zz_kassa-/.test(x.source_id) && x.status === "draft");
+  let okAll = true;
+  for (const x of docs.filter((y) => y.doc_type === "production")) okAll = (await call("office_doc_post", { token: t, id: x.id })).ok && okAll;
+  for (const x of docs.filter((y) => y.doc_type === "transfer")) okAll = (await call("office_doc_post", { token: t, id: x.id })).ok && okAll;
+  check("кухня: проведены - на кухне пирога 0, у точки 3 кг, муки списано на 2,5 кг выпечки", okAll && near(await bal(K, pie), 0) && near(await bal(S, pie), 3)
+    && near(await bal(K, muka), 20 - 0.25 - 1.25), { okAll, kp: await bal(K, pie), sp: await bal(S, pie), muka: await bal(K, muka) });
+  await call("order_save", { pin, point_id: "zz_test", for_date: d, sent_by: "ZZ_TEST", lines: [] });
 };
 
 // 0070: полуфабрикаты раскладываются до сырья, как в iiko Тандема (у всех блюд и ПФ там выключено «учитывать

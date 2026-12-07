@@ -1,10 +1,10 @@
 // Вкладки отчётов склада: продажи точек, оборотная ведомость, заявки и план выпечки, «готовым со
 // склада», расход для 1С, отчёты (прибыль, закупки, продажи по блюдам) и «Готовность». Журнал и форма
 // документа — stock.js.
-import { api, LONG_MS } from "./api.js?v=41";
-import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=41";
-import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=41";
-import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=41";
+import { api, LONG_MS } from "./api.js?v=42";
+import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=42";
+import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=42";
+import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=42";
 const editDoc = (id) => hooks.editDoc(id);
 
 // ---------- общее для отчётов ----------
@@ -466,15 +466,18 @@ export async function loadOrders() {
           el("td", {}, (o.kind === "delivery" ? "доставка, " : "самовывоз, ") + o.point_name),
           el("td", {}, (o.lines || []).map((l) => `${l.title} ${fmt(l.qty)} ${l.unit}`).join("; ")),
           el("td", {}, o.status_name), el("td", {}, o.in_act ? el("span", { class: "tag ok" }, "в акте") : el("span", { class: "tag bad" }, "после акта")))))));
-    // Право - как у сервера (corder_docs_save): акт производства (doc:production:edit) в разделе склада (stock:edit).
-    if (late.length && perms().includes("doc:production:edit") && perms().includes("stock:edit")) out.append(el("div", { class: "actions" }, el("button", { onclick: async (e) => {
+    // Право - как у сервера (corder_docs_save): акт производства (doc:production:edit) в разделе склада (stock:edit); 0079 - и
+    // перемещение в точку выдачи (doc:transfer:edit), без него сервер откажет понятной причиной.
+    if (late.length && perms().includes("doc:production:edit") && perms().includes("doc:transfer:edit") && perms().includes("stock:edit")) out.append(el("div", { class: "actions" }, el("button", { onclick: async (e) => {
       e.target.disabled = true;
       const x = await api("corder_docs_save", { for_date: day }, { timeout: LONG_MS });
       e.target.disabled = false;
       if (!x.ok) { toast(errText(x), "bad"); if (x.error === "network") loadOrders(); return; }
-      toast(x.made ? `Создано актов: ${x.made}` : "Новых позиций с техкартой нет — заказы отмечены");
+      // 0079: акт на кухне - только на то, чего нет готовым в морозилке; в точку выдачи - перемещение всего заказанного
+      toast(x.made ? `Создано документов: ${x.made} - акт на кухне на нехватку и перемещение в точку выдачи` : "Новых позиций с техкартой нет — заказы отмечены");
       if (x.skipped) toast("Без склада точки, акт не создан: " + x.skipped, "bad");
-      loadOrders(); } }, `Акт по заказам клиентов (${late.length})`)));
+      loadOrders(); }, title: "Акт на складе кухни - только на то, чего нет готовым; на склад точки выдачи - перемещение всего заказанного" },
+      `Акт по заказам клиентов (${late.length})`)));
   }
   const inpVal = (i) => String(i.value).replace(",", ".").trim();
   const factRows = () => r.plan.map((p) => ({ item_code: p.item_code, fact: inpVal(facts.get(p.item_code)),
@@ -770,7 +773,7 @@ async function upload1c(input, btn) {
     let wb;
     try {
       const buf = await file.arrayBuffer();
-      const { loadXlsx } = await import("./stock.js?v=41");
+      const { loadXlsx } = await import("./stock.js?v=42");
       await loadXlsx();
       wb = window.XLSX.read(new Uint8Array(buf), { type: "array" });
     } catch (e) { toast("Файл не прочитан: " + (e && e.message || e), "bad"); return; }
