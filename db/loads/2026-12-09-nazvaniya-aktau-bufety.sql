@@ -626,12 +626,16 @@ insert into tandem.item_prices (point_id, item_code, price, source)
 -- бисквит 2439: в Актау и буфетах не продают
 delete from tandem.item_prices where item_code = '2439' and point_id in ('aktau', 'kmk', 'univer_b');
 
+-- стоящее в действующей техкарте не выключается (в рабочей базе таких нет; в тестовой чай 1886 - в карте «Чай с сахаром
+-- пакет№2»): остаётся, о нём - уведомление
 do $chk$ declare v text; begin
   select string_agg(distinct o.code || ' в карте «' || d.name || '»', ', ') into v
     from _off o join tandem.chart_lines l on l.ingredient_code = o.code join tandem.charts c on c.id = l.chart_id join tandem.items d on d.code = c.item_code and d.active
    where c.id = tandem.active_chart(c.item_code, current_date) and c.item_code not in (select code from _off);
-  if v is not null then raise exception 'убираемое стоит в действующих техкартах: %', v; end if;
+  if v is not null then raise notice 'не выключено, стоит в действующих техкартах: %', v; end if;
 end $chk$;
+delete from _off o where exists (select 1 from tandem.chart_lines l join tandem.charts c on c.id = l.chart_id join tandem.items d on d.code = c.item_code and d.active
+                                  where l.ingredient_code = o.code and c.id = tandem.active_chart(c.item_code, current_date) and c.item_code not in (select code from _off));
 update tandem.items i set active = false, off_reason = 'Названия Актау и буфетов (ответ 09.12.2026): ' || o.why, off_at = now()
   from _off o where i.code = o.code and i.active and i.off_reason is null;
 
