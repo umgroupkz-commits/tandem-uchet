@@ -9,6 +9,8 @@ export interface Config {
   /** BOT_MODE=silent — бот слушает и записывает, но никому не пишет. Замок сильнее настроек учёта:
    *  снимается только правкой bot.env на сервере, чтобы бот не заговорил с клиентами по недосмотру. */
   silent: boolean;
+  /** Instagram Енешки (src/instagram.ts): токен бизнес-аккаунта и id аккаунта, через который читаем. Пусто - выключено. */
+  igToken: string; igVia: string; igUsername: string;
 }
 
 const REQUIRED = ["UZEL_BASE_URL", "UZEL_API_KEY", "UCHET_API_URL", "UCHET_SERVICE_KEY", "DATABASE_URL", "PUBLIC_BASE_URL"];
@@ -35,5 +37,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     databaseUrl: env.DATABASE_URL!, publicBase: env.PUBLIC_BASE_URL!.replace(/\/$/, ""),
     port: num("PORT", env.PORT || "8080"),
     silent,
+    igToken: env.IG_TOKEN ?? "", igVia: env.IG_VIA_ID ?? "", igUsername: env.IG_USERNAME || "eneshka.tmr",
   };
 }

@@ -5,6 +5,7 @@ import type { Fetch, Order } from "./types.ts";
 import type { SmmReports } from "./smm.ts";
 import type { Store } from "./store.ts";
 import type { Uchet } from "./uchet.ts";
+import type { Instagram } from "./instagram.ts";
 import { money, qtyText } from "./menu.ts";
 
 export class Telegram {
@@ -52,14 +53,16 @@ export function cardKeyboard(o: Order) {
 }
 
 interface Upd {
-  callback_query?: { id: string; from: { id: number; first_name?: string }; data?: string; message?: { message_id: number; chat: { id: number } } };
+  callback_query?: { id: string; from: { id: number; first_name?: string }; data?: string; message?: { message_id: number; chat: { id: number }; text?: string } };
   message?: { message_id: number; chat: { id: number }; from?: { id: number; first_name?: string }; text?: string; reply_to_message?: { message_id: number; from?: { id: number; first_name?: string } } };
 }
 type Team = { id: number; name: string }[];
 
 export class Cards {
   constructor(private d: { tg: Pick<Telegram, "call">; uchet: Pick<Uchet, "cardStatus">; store: Store; ownerId: number;
-    smm?: Pick<SmmReports, "chat" | "setChat" | "text"> }) {}
+    smm?: Pick<SmmReports, "chat" | "setChat" | "text">;
+    /** Акции из Instagram (src/instagram.ts): кнопки «Включить» / «Не надо» / «Убрать» и команда /akcii. */
+    ig?: Pick<Instagram, "decide" | "remove" | "list"> }) {}
   // Группа заказов (/here); не назначена - группа сводки СММ (/smm): владелец просил всё в одну группу (11.12.2026)
   private async group() { return (await this.d.store.getState<number>("tg_group")) ?? (await this.d.store.getState<number>("smm_chat")); }
   private async who(id: number, first?: string): Promise<string | null> {
@@ -68,6 +71,11 @@ export class Cards {
     return t.find((x) => x.id === id)?.name ?? null;
   }
   async say(text: string) { const g = await this.group(); if (g) await this.d.tg.call("sendMessage", { chat_id: g, text }); }
+  /** Сообщение с кнопками в группу; группы нет - ошибка, чтобы вопрос не потерялся молча (Instagram спросит снова). */
+  async ask(text: string, keyboard: unknown) {
+    const g = await this.group(); if (!g) throw new Error("группа Telegram не назначена");
+    await this.d.tg.call("sendMessage", { chat_id: g, text, reply_markup: keyboard, disable_web_page_preview: true });
+  }
   async newCard(o: Order) {
     const g = await this.group(); if (!g) return;
     const m = await this.d.tg.call<{ message_id: number }>("sendMessage", { chat_id: g, text: "Новый заказ\n" + cardText(o), reply_markup: cardKeyboard(o) });
@@ -91,6 +99,13 @@ export class Cards {
       const q = u.callback_query, by = await this.who(q.from.id, q.from.first_name);
       if (!by) { await this.d.tg.call("answerCallbackQuery", { callback_query_id: q.id, text: "Нет доступа" }); return; }
       const [kind, idS, arg] = String(q.data ?? "").split(":"); const id = Number(idS);
+      if (kind === "ig" && this.d.ig && q.message) {
+        const res = idS === "x" ? await this.d.ig.remove(arg, by) : await this.d.ig.decide(arg, idS === "y", by);
+        await this.d.tg.call("answerCallbackQuery", { callback_query_id: q.id, text: res });
+        if (idS === "x") { const l = await this.d.ig.list(); await this.d.tg.call("editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: l.text, reply_markup: l.keyboard }); }
+        else await this.d.tg.call("editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: `${q.message.text ?? ""}\n\n${res}`, disable_web_page_preview: true });
+        return;
+      }
       if (kind === "e") { await this.d.tg.call("answerCallbackQuery", { callback_query_id: q.id, text: "Правка — на планшете кассы, вкладка «Заказы»", show_alert: true }); return; }
       if (kind === "p") {
         const to = await this.d.store.getState<string>(`pay:${id}`);
@@ -140,6 +155,11 @@ export class Cards {
       try { out = await this.d.smm.text(days); }
       catch { out = "Сводку сейчас не получить: учёт не ответил. Попробуйте через пару минут."; }
       await this.d.tg.call("sendMessage", { chat_id: m.chat.id, text: out, disable_web_page_preview: true });
+      return;
+    }
+    if (this.d.ig && cmd === "/akcii" && (owner || await this.who(m.from.id))) {
+      const l = await this.d.ig.list();
+      await this.d.tg.call("sendMessage", { chat_id: m.chat.id, text: l.text, reply_markup: l.keyboard });
       return;
     }
     if (text === "/here" && owner) { await this.d.store.setState("tg_group", m.chat.id); await this.d.tg.call("sendMessage", { chat_id: m.chat.id, text: "Карточки заказов будут приходить сюда." }); return; }

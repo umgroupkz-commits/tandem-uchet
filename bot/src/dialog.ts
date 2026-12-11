@@ -6,6 +6,7 @@ import type { DialogState, Menu } from "./types.ts";
 import { faqText, menuText, nowText, rulesText } from "./menu.ts";
 import { runTool, type ToolCtx, TOOLS } from "./tools.ts";
 import { handoffText, introText, sellerNote } from "./templates.ts";
+import { activePromos, type Promo, promosText } from "./instagram.ts";
 
 export type Block = { type: string; [k: string]: unknown };
 export interface ModelClient { create(p: Record<string, unknown>): Promise<{ content: Block[]; stop_reason: string; usage?: Record<string, number> }> }
@@ -30,9 +31,11 @@ export const SYSTEM_RULES = `Ты — ИИ-помощник «Енешки» (Т
 
 // Правила и меню — переменная часть системного текста. Сравнивается по отпечатку: поменялась — модель узнаёт
 // системным сообщением, а верхняя системная часть разговора остаётся прежней байт в байт.
-const contextText = (menu: Menu) => {
+// Акции из Instagram, включённые человеком в Telegram (src/instagram.ts), - тоже переменная часть.
+const contextText = (menu: Menu, promos = "") => {
   const faq = faqText(menu);
-  return `# Правила\n${rulesText(menu)}\n\n# Меню\n${menuText(menu)}` + (faq ? `\n\n# Частые вопросы\n${faq}` : "");
+  return `# Правила\n${rulesText(menu)}\n\n# Меню\n${menuText(menu)}` + (faq ? `\n\n# Частые вопросы\n${faq}` : "") +
+    (promos ? `\n\n# Акции и предложения из Instagram Енешки\n${promos}` : "");
 };
 function fingerprint(s: string): string {   // FNV-1a, 32 бита: отличить «то же» от «другое»
   let h = 0x811c9dc5;
@@ -43,7 +46,7 @@ type Msg = { role: string; content: unknown };
 
 export async function handleTurn(deps: Deps, st: DialogState, clientText: string, clientAfterSummary: boolean): Promise<DialogState> {
   const menu = await deps.uchet.menu();
-  const ctxNow = contextText(menu);
+  const ctxNow = contextText(menu, promosText(activePromos(await deps.store.getState<Promo[]>("ig_promos"), deps.now())));
   // Системная часть замораживается на весь разговор: preserved thinking Sonnet 5.5 требует, чтобы она
   // не менялась (иначе 400 на всю открытую историю), и на ней держится кэш.
   if (!st.convo.length || !st.system_text) { st.system_text = `${SYSTEM_RULES}\n\n${ctxNow}`; st.menu_seen_hash = fingerprint(ctxNow); }

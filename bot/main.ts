@@ -14,6 +14,8 @@ import { SmmReports } from "./src/smm.ts";
 import { GroqStt } from "./src/media.ts";
 import { guardHandoff } from "./src/handoff.ts";
 import { BotKeyCheck } from "./src/botkey.ts";
+import { Instagram } from "./src/instagram.ts";
+import { faqText, menuText, rulesText } from "./src/menu.ts";
 
 const cfg = loadConfig(Deno.env.toObject());
 const store = new PgStore(cfg.databaseUrl);
@@ -23,7 +25,12 @@ const uchet = new Uchet(cfg.uchetUrl, cfg.uchetKey);
 const tg = new Telegram(cfg.tgToken);
 // Сводка по заявкам WhatsApp для группы СММ (src/smm.ts): группу назначает владелец командой /smm.
 const smm = new SmmReports({ uchet, tg, store, now: () => new Date(), officeUrl: "https://uchet.eneshka.kz/office.html" });
-const cards = new Cards({ tg, uchet, store, ownerId: cfg.telegramOwnerId, smm });
+// Instagram Енешки (src/instagram.ts): новые посты и сторис -> «Включить в ответы бота?» в группе. Нужны токен,
+// ключ Anthropic (модель читает пост) и Telegram (кнопки). Работает и в тихом режиме: клиентам он ничего не пишет.
+const ig: Instagram | undefined = cfg.igToken && cfg.igVia && cfg.anthropicKey && cfg.tgToken ? new Instagram({ fetch, token: cfg.igToken, via: cfg.igVia,
+  username: cfg.igUsername, model: new ClaudeModel(cfg.anthropicKey), modelName: cfg.model, store, now: () => new Date(),
+  menuText: async () => { const m = await uchet.menu(); return `${rulesText(m)}\n\n${faqText(m)}\n\n${menuText(m)}`; }, ask: (t: string, k: unknown) => cards.ask(t, k) }) : undefined;
+const cards = new Cards({ tg, uchet, store, ownerId: cfg.telegramOwnerId, smm, ig });
 // Передача продавцу, которую «Узел» не принял, - своя пауза в диалоге (src/handoff.ts)
 const base = { uchet, uzel: guardHandoff(uzel, store, () => new Date()), store, model: new ClaudeModel(cfg.anthropicKey), modelName: cfg.model, now: () => new Date(), uuid: () => crypto.randomUUID() };
 // Бот отвечает клиентам, только если молчать не велит ни один из трёх уровней: BOT_MODE в bot.env (замок на
@@ -65,6 +72,12 @@ if (cfg.tgToken) {
   const watcher = new Watcher({ uchet, cards, uzel, store, now: () => new Date() });
   setInterval(() => watcher.pollOnce().catch((e) => store.journal("error", null, "watcher: " + e)), 10_000);
   setInterval(() => watcher.reminders().catch((e) => store.journal("error", null, "reminders: " + e)), 60_000);
+  if (ig) {
+    const igPoll = () => ig.poll().then((n) => store.setState("ig_last", { at: new Date().toISOString(), ok: true, asked: n }))
+      .catch(async (e) => { await store.setState("ig_last", { at: new Date().toISOString(), ok: false, error: String(e).slice(0, 200) }); await store.journal("error", null, "Instagram: " + e); });
+    setTimeout(igPoll, 2 * 60_000);
+    setInterval(igPoll, 60 * 60_000);
+  }
   // утренняя сводка СММ: проверка раз в 10 минут, уходит один раз в день после 9:00
   setInterval(() => smm.morning().catch((e) => store.journal("error", null, "сводка СММ: " + e)), 10 * 60_000);
 } else {
@@ -72,4 +85,5 @@ if (cfg.tgToken) {
 }
 Deno.serve({ port: cfg.port }, makeApp({ inbound, cards, tgSecret: cfg.tgWebhookSecret,
   health: async () => ({ ok: true, events_after: await store.getState("events_after"),
-    paused: await store.getState("paused") === true, silent: await silent(), bot_key: botKey.isBot }) }));
+    paused: await store.getState("paused") === true, silent: await silent(), bot_key: botKey.isBot,
+    instagram: ig ? await store.getState("ig_last") : "off" }) }));
