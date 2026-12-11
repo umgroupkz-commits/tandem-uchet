@@ -10,7 +10,8 @@ export const TOOLS = [
   { name: "cart_set", strict: true, description: "Положить позицию меню в корзину или изменить количество. qty = 0 — убрать. item_code — код в квадратных скобках из меню.",
     input_schema: { type: "object", properties: { item_code: { type: "string" }, qty: { type: "number" } }, required: ["item_code", "qty"], additionalProperties: false } },
   { name: "order_details", strict: true, description: "Записать то, что клиент сказал о получении. Неизвестное — null. for_date — ГГГГ-ММ-ДД, ready_by — ЧЧ:ММ, kind — delivery или pickup, point_id — код точки самовывоза.",
-    input_schema: { type: "object", properties: { kind: { type: ["string", "null"], enum: ["delivery", "pickup", null] }, for_date: S("дата"), ready_by: S("к какому часу"),
+    // enum с null внутри type-списка API с декабря 2026 отклоняет (400 «Enum value does not match declared type»): anyOf
+    input_schema: { type: "object", properties: { kind: { anyOf: [{ type: "string", enum: ["delivery", "pickup"] }, { type: "null" }] }, for_date: S("дата"), ready_by: S("к какому часу"),
       address: S("адрес доставки"), client_name: S("как обращаться"), point_id: S("точка самовывоза") },
       required: ["kind", "for_date", "ready_by", "address", "client_name", "point_id"], additionalProperties: false } },
   { name: "order_summary", strict: true, description: "Когда корзина и получение известны: учёт проверит и посчитает заказ, итог сам уйдёт клиенту. Ошибку учёта объясни клиенту своими словами.",
