@@ -16,11 +16,17 @@ Deno.test("menu: правила из настроек", () => {
 });
 Deno.test("menu: доставка и способы оплаты — из настроек учёта, без них прежние слова", () => {
   const def = rulesText(MENU);
-  assert(def.includes("Доставка: по Темиртау бесплатная. Доставляем от 7 000 ₸") && def.includes("наличные, Kaspi QR, перевод, карта"));
+  assert(def.includes("Доставка: по Темиртау бесплатная. Сам оформляй доставку от 7 000 ₸; доставку на меньшую сумму передай продавцу.") && def.includes("наличные, Kaspi QR, перевод, карта"));
   const own = rulesText({ ...MENU, settings: { ...MENU.settings, client_delivery_text: "по Темиртау бесплатная; в Караганду платная, сумму назовёт продавец",
     client_payment_methods: "наличные и Kaspi QR" } });
-  assert(own.includes("Доставка: по Темиртау бесплатная; в Караганду платная, сумму назовёт продавец. Доставляем от 7 000 ₸"), own);
+  assert(own.includes("Доставка: по Темиртау бесплатная; в Караганду платная, сумму назовёт продавец. Сам оформляй доставку от 7 000 ₸"), own);
   assert(own.includes("Оплата при получении: наличные и Kaspi QR.") && !own.includes("перевод"), own);
+});
+Deno.test("menu: свежая выпечка на сегодня - по отсечке или через продавца", () => {
+  assert(!rulesText(MENU).includes("передай продавцу, это по загрузке кухни"));
+  const t = rulesText({ ...MENU, settings: { ...MENU.settings, client_fresh_today: "seller" } });
+  assert(t.includes("на сегодня не обещай и не оформляй: передай продавцу, это по загрузке кухни") && t.includes("на завтра и дальше"), t);
+  assert(!t.includes("если заказ до 12:00"), t);
 });
 Deno.test("menu: частые вопросы — текст из настроек, пустой — без раздела", () => {
   assertEquals(faqText(MENU), "");

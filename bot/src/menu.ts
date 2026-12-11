@@ -24,10 +24,13 @@ export function rulesText(menu: Menu): string {
   const s = menu.settings;
   return [
     `Часы приёма и готовности: с ${s.client_hours_from} до ${s.client_hours_to} (время Темиртау, UTC+5).`,
-    `Свежие пироги и сеты «печём под заказ»: на сегодня — если заказ до ${s.client_fresh_cutoff}, готовность к ${s.client_fresh_ready}; позже — на завтра и дальше.`,
+    // client_fresh_today = "seller": свежее на сегодня решает продавец (Андрей 11.12.2026: «по загрузке»)
+    s.client_fresh_today === "seller"
+      ? `Свежие пироги и сеты «печём под заказ»: на сегодня не обещай и не оформляй: передай продавцу, это по загрузке кухни; на завтра и дальше — оформляй.`
+      : `Свежие пироги и сеты «печём под заказ»: на сегодня — если заказ до ${s.client_fresh_cutoff}, готовность к ${s.client_fresh_ready}; позже — на завтра и дальше.`,
     `«С витрины»: сегодня — не раньше чем через ${s.stock_ready_minutes} минут, в часы приёма.`,
     `Заказ вперёд — не дальше ${s.client_max_days_ahead} дней.`,
-    `Доставка: ${s.client_delivery_text || "по Темиртау бесплатная"}. Доставляем от ${money(Number(s.client_min_order))}, меньше — только самовывоз.`,
+    `Доставка: ${s.client_delivery_text || "по Темиртау бесплатная"}. Сам оформляй доставку от ${money(Number(s.client_min_order))}; доставку на меньшую сумму передай продавцу.`,
     `Самовывоз: ${menu.points.map((p) => `[${p.id}] ${p.name}`).join("; ")}.`,
     `Оплата при получении: ${s.client_payment_methods || "наличные, Kaspi QR, перевод, карта"}.`,
   ].join("\n");
