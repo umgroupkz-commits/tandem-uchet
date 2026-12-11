@@ -1,5 +1,5 @@
 -- Полный снимок схемы учёта Тандем KZ (схема tandem + функции public.tandem_*).
--- Снят из боевой базы каталогом PostgreSQL 2026-12-07 запросом db/schema/snapshot-query.sql
+-- Снят из боевой базы каталогом PostgreSQL 2026-12-11 запросом db/schema/snapshot-query.sql
 -- и собран tools/build-schema-snapshot.mjs. Данных не содержит.
 -- Назначение: поднять пустую базу на собственном сервере одной командой
 --   psql -v ON_ERROR_STOP=1 -f db/schema/tandem_full.sql
@@ -141,7 +141,8 @@ create table if not exists tandem.client_order_moves (
   status_to text not null,
   kinds text[] not null,
   need text,
-  only_kind text
+  only_kind text,
+  only_manual boolean default false not null
 );
 
 create table if not exists tandem.client_orders (
@@ -635,7 +636,7 @@ alter table tandem.client_order_lines add constraint client_order_lines_qty_chec
 alter table tandem.client_order_moves add constraint client_order_moves_need_check CHECK ((need = ANY (ARRAY['reason'::text, 'courier'::text, 'pay'::text])));
 alter table tandem.client_order_moves add constraint client_order_moves_only_kind_check CHECK ((only_kind = ANY (ARRAY['delivery'::text, 'pickup'::text])));
 alter table tandem.client_order_moves add constraint client_order_moves_pkey PRIMARY KEY (status_from, status_to);
-alter table tandem.client_orders add constraint client_orders_channel_check CHECK ((channel = 'whatsapp'::text));
+alter table tandem.client_orders add constraint client_orders_channel_check CHECK ((channel = ANY (ARRAY['whatsapp'::text, 'manual'::text])));
 alter table tandem.client_orders add constraint client_orders_client_phone_check CHECK ((client_phone ~ '^[0-9]{10,15}$'::text));
 alter table tandem.client_orders add constraint client_orders_kind_check CHECK ((kind = ANY (ARRAY['delivery'::text, 'pickup'::text])));
 alter table tandem.client_orders add constraint client_orders_lang_check CHECK ((lang = ANY (ARRAY['ru'::text, 'kz'::text])));
@@ -886,7 +887,7 @@ begin
     return jsonb_build_object('ok', false, 'error', 'Неверный код');
   end if;
 
-  if action in ('items','get_report','save_report','aliases','check_save','check_void','check_list','fiscal_prepare','order_get','order_save','corder_list','corder_get','corder_status','corder_edit','cmenu_point_list','cmenu_stop') then
+  if action in ('items','get_report','save_report','aliases','check_save','check_void','check_list','fiscal_prepare','order_get','order_save','corder_list','corder_get','corder_status','corder_edit','cmenu_point_list','cmenu_stop','corder_new','corder_month','corder_day') then   /* 0081 */
     -- 0048: учебный код сводки — только учебные точки
     if v_train and not coalesce(v_point = any(v_tp), false) then
       return jsonb_build_object('ok', false, 'error', 'Учебный код сводки открывает только учебные точки', 'code', 'forbidden');
@@ -1173,7 +1174,7 @@ begin
   if action = 'order_save' then return tandem.order_save(v_point, payload); end if;
 
   -- ---------- заказы клиентов (0050) ----------
-  if action in ('corder_list','corder_get','corder_status','corder_edit','cmenu_point_list','cmenu_stop') then
+  if action in ('corder_list','corder_get','corder_status','corder_edit','cmenu_point_list','cmenu_stop','corder_new','corder_month','corder_day') then
     return tandem.corder_point(action, v_point, payload);
   end if;
 
@@ -3211,6 +3212,24 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION tandem.corder_day(p_point text, p_date date, p_training boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+begin
+  if p_date is null then return tandem.err('validation', 'Дата - в виде ГГГГ-ММ-ДД'); end if;
+  return jsonb_build_object('ok', true, 'date', p_date,
+    'orders', coalesce((select jsonb_agg(tandem.corder_json(o.id) order by o.status in ('rejected', 'cancelled'), o.ready_by, o.no)
+                          from tandem.client_orders o join tandem.points p on p.id = o.point_id
+                         where o.for_date = p_date and coalesce(p.training, false) = p_training
+                           and (p_point is null or o.point_id = p_point)), '[]'::jsonb),
+    'prep', tandem.corder_prep(p_point, p_date, array['new', 'awaiting_prepay', 'paid', 'confirmed', 'cooking', 'assembled',
+              'handed_to_courier', 'on_the_way', 'delivered', 'awaiting_pickup', 'issued', 'not_collected'], p_training));
+end $function$
+;
+
 CREATE OR REPLACE FUNCTION tandem.corder_edit(p_id bigint, payload jsonb, p_kind text, p_by text, p_point text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3249,12 +3268,24 @@ declare
   x        jsonb;
   m        record;
   pl       tandem.client_order_lines;
+  v_name   text;      /* 0081 */
+  v_phone  text;
+  v_who    boolean := false;
 begin
   select * into o from tandem.client_orders where id = p_id for update;
   if o.id is null or (p_point is not null and o.point_id <> p_point) then return tandem.err('not_found', 'Заказ не найден'); end if;
   if v_by is null then return tandem.err('validation', 'Кто правит - имя обязательно'); end if;
   if o.status not in ('new', 'awaiting_prepay', 'paid', 'confirmed') then
     return tandem.err('validation', 'Заказ уже готовится - правка только словами с кухней'); end if;
+  -- 0081: имя и телефон клиента - только у ручного заказа (у заказа бота это номер WhatsApp); пустое имя не стирает прежнее
+  if payload ? 'client_name' or payload ? 'client_phone' then
+    if o.channel <> 'manual' then
+      return tandem.err('validation', 'Имя и телефон клиента меняются только у заказа, записанного вручную'); end if;
+    v_name := coalesce(left(nullif(btrim(coalesce(payload->>'client_name', '')), ''), 100), o.client_name);
+    v_phone := case when payload ? 'client_phone' then tandem.corder_phone(payload->>'client_phone') else o.client_phone end;
+    if v_phone is null then return tandem.err('validation', 'Телефон клиента - 10 или 11 цифр, например 8 701 123 45 67'); end if;
+    v_who := v_name is distinct from o.client_name or v_phone is distinct from o.client_phone;
+  end if;
 
   -- что меняется: дата, время, способ получения, строки
   if nullif(btrim(coalesce(payload->>'for_date', '')), '') is null then v_date := o.for_date;
@@ -3289,7 +3320,7 @@ begin
   v_kch := v_kind is distinct from o.kind;
   v_big := v_dch or v_tch or v_kch or v_lch;
   -- сумма, о которой клиенту написали реквизиты или которую он уже оплатил, не меняется: только адрес и комментарий
-  if v_big and o.status in ('awaiting_prepay', 'paid') then
+  if v_big and o.status in ('awaiting_prepay', 'paid') and o.channel <> 'manual' then
     return tandem.err('validation', 'Заказ с предоплатой: состав, дату и время не правим - отмените и оформите заново'); end if;
   if v_big and (o.production_doc is not null or o.act_at is not null) then
     return tandem.err('validation', 'Заказ уже в акте производства - состав и время не правятся'); end if;
@@ -3366,12 +3397,18 @@ begin
       select o.id, l->>'item_code', l->>'title', l->>'unit', (l->>'qty')::numeric, (l->>'price')::numeric, (l->>'sum')::numeric
         from jsonb_array_elements(v_lines) l;
   end if;
+  if v_who then
+    update tandem.client_orders set client_name = v_name, client_phone = v_phone, updated_at = now() where id = o.id;
+  end if;
   -- в журнале - что было и что стало: деньги и текст бота восстанавливаются по журналу
   perform tandem.corder_event(o.id, o.status, o.status, p_kind, v_by, (select jsonb_strip_nulls(jsonb_build_object('edited', true,
     'total_from', o.total, 'total_to', n.total, 'lines_from', v_old,
     'lines_to', (select jsonb_agg(jsonb_build_object('item_code', item_code, 'qty', qty) order by id) from tandem.client_order_lines where order_id = o.id),
     'for_date_from', o.for_date, 'for_date_to', n.for_date, 'ready_by_from', to_char(o.ready_by, 'HH24:MI'), 'ready_by_to', to_char(n.ready_by, 'HH24:MI'),
-    'address_from', o.address, 'address_to', n.address)) from tandem.client_orders n where n.id = o.id));
+    'address_from', o.address, 'address_to', n.address,
+    'client_name_from', case when v_who then o.client_name end, 'client_name_to', case when v_who then n.client_name end,
+    'client_phone_from', case when v_who then o.client_phone end, 'client_phone_to', case when v_who then n.client_phone end))
+    from tandem.client_orders n where n.id = o.id));
   return jsonb_build_object('ok', true, 'order', tandem.corder_json(o.id));
 end $function$
 ;
@@ -3569,6 +3606,86 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION tandem.corder_month(p_point text, p_month text, p_training boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+declare v_m date := case when coalesce(p_month, '') ~ '^\d{4}-\d{2}$' then tandem.to_date(p_month || '-01') end;
+begin
+  if v_m is null then return tandem.err('validation', 'Месяц - в виде ГГГГ-ММ'); end if;
+  return jsonb_build_object('ok', true, 'month', to_char(v_m, 'YYYY-MM'),
+    'days', coalesce((select jsonb_agg(jsonb_build_object('date', x.d, 'n', x.n, 'sum', x.s, 'new', x.nw, 'wait', x.w) order by x.d) from (
+      select o.for_date d, count(*) n, sum(o.total) s, count(*) filter (where o.status = 'new') nw,
+             count(*) filter (where o.status = 'awaiting_prepay') w
+        from tandem.client_orders o join tandem.points p on p.id = o.point_id
+       where o.for_date >= v_m and o.for_date < (v_m + interval '1 month')::date
+         and o.status not in ('rejected', 'cancelled') and coalesce(p.training, false) = p_training
+         and (p_point is null or o.point_id = p_point)
+       group by o.for_date) x), '[]'::jsonb));
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.corder_new(p_point text, payload jsonb, p_kind text, p_by text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public'
+AS $function$
+declare
+  v_uid    uuid;
+  v_by     text := left(nullif(btrim(coalesce(p_by, '')), ''), 100);
+  v_name   text := left(nullif(btrim(coalesce(payload->>'client_name', '')), ''), 100);
+  v_phone  text := tandem.corder_phone(payload->>'client_phone');
+  v_status text := case coalesce(nullif(payload->>'prepay', ''), 'none')
+                     when 'none' then 'confirmed' when 'wait' then 'awaiting_prepay' when 'paid' then 'paid' end;
+  v_q      jsonb;
+  v_day    date := tandem.local_now()::date;
+  v_id     bigint;
+  v_no     int;
+begin
+  begin v_uid := (payload->>'uid')::uuid; exception when others then v_uid := null; end;
+  if v_uid is null then return tandem.err('validation', 'Нужен uid заказа'); end if;
+  if v_by is null then return tandem.err('validation', 'Кто принял заказ - впишите своё имя'); end if;
+  -- та же блокировка, что у бота: повтор с тем же uid ждёт первый вызов, номер дня не двоится
+  perform pg_advisory_xact_lock(hashtext('tandem.client_orders:create'));
+  select id into v_id from tandem.client_orders where uid = v_uid and (p_point is null or point_id = p_point);
+  if v_id is not null then return jsonb_build_object('ok', true, 'repeat', true, 'order', tandem.corder_json(v_id)); end if;
+  if exists (select 1 from tandem.client_orders where uid = v_uid) then return tandem.err('validation', 'Нужен новый uid заказа'); end if;
+  if v_name is null then return tandem.err('validation', 'Укажите имя клиента'); end if;
+  if v_phone is null then return tandem.err('validation', 'Телефон клиента - 10 или 11 цифр, например 8 701 123 45 67'); end if;
+  if v_status is null then return tandem.err('validation', 'Предоплата - без предоплаты, ждёт предоплаты или получена'); end if;
+  v_q := tandem.corder_check(payload || jsonb_build_object('point_id', p_point));
+  if not coalesce((v_q->>'ok')::boolean, false) then return v_q; end if;
+  v_q := v_q->'quote';
+  select coalesce(max(no), 0) + 1 into v_no from tandem.client_orders where no_date = v_day;
+  insert into tandem.client_orders (uid, no, no_date, point_id, channel, client_phone, client_name, lang, kind, address, comment,
+                                    for_date, ready_by, total, prepay_suggested, prepay_required, status, confirmed_by, confirmed_at)
+  values (v_uid, v_no, v_day, v_q->>'point_id', 'manual', v_phone, v_name, 'ru', v_q->>'kind', left(v_q->>'address', 300),
+          left(nullif(btrim(coalesce(payload->>'comment', '')), ''), 500), (v_q->>'for_date')::date, (v_q->>'ready_by')::time,
+          (v_q->>'total')::numeric, (v_q->>'prepay_suggested')::boolean, v_status in ('awaiting_prepay', 'paid'), v_status, v_by, now())
+  returning id into v_id;
+  insert into tandem.client_order_lines (order_id, item_code, title, unit, qty, price, sum)
+    select v_id, l->>'item_code', l->>'title', l->>'unit', (l->>'qty')::numeric, (l->>'price')::numeric, (l->>'sum')::numeric
+      from jsonb_array_elements(v_q->'lines') l;
+  perform tandem.corder_event(v_id, null, v_status, p_kind, v_by, jsonb_build_object('manual', true));
+  return jsonb_build_object('ok', true, 'order', tandem.corder_json(v_id));
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.corder_phone(p text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select case when d ~ '^8[0-9]{10}$' then '7' || substr(d, 2)
+              when d ~ '^[0-9]{10}$' then '7' || d
+              when d ~ '^[0-9]{11,15}$' then d end
+    from (select regexp_replace(coalesce(p, ''), '\D', '', 'g') d) x
+$function$
+;
+
 CREATE OR REPLACE FUNCTION tandem.corder_point(action text, p_point text, payload jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -3595,6 +3712,18 @@ begin
   end if;
   if action = 'corder_status' then return tandem.corder_set_status(v_id, payload->>'to', 'point', v_by, payload, p_point); end if;
   if action = 'corder_edit' then return tandem.corder_edit(v_id, payload - 'pin' - 'point_id' - 'seller' - 'id', 'point', v_by, p_point); end if;
+  if action in ('corder_new', 'corder_month', 'corder_day') then   /* 0081 */
+    if not v_pickup then return tandem.err('forbidden', 'Эта точка заказы клиентов не принимает'); end if;
+    if action = 'corder_new' then
+      if nullif(btrim(coalesce(payload->>'seller', '')), '') is null then
+        return tandem.err('validation', 'Кто принял заказ - впишите своё имя'); end if;
+      return tandem.corder_new(p_point, payload - 'pin' - 'point_id' - 'seller', 'point', v_by);
+    end if;
+    if action = 'corder_month' then
+      return tandem.corder_month(p_point, payload->>'month', coalesce((select training from tandem.points where id = p_point), false));
+    end if;
+    return tandem.corder_day(p_point, tandem.to_date(payload->>'date'), coalesce((select training from tandem.points where id = p_point), false));
+  end if;
   if action in ('cmenu_point_list', 'cmenu_stop') and not v_pickup then
     return tandem.err('forbidden', 'Меню заказов и стоп-лист - только у точки выдачи заказов'); end if;
   if action = 'cmenu_point_list' then
@@ -3604,6 +3733,48 @@ begin
   if action = 'cmenu_stop' then return tandem.cmenu_stop(payload->>'item_code', payload->>'until', 'точка: ' || v_by); end if;
   return tandem.err('unknown_action', 'Неизвестное действие: ' || action);
 end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.corder_prep(p_point text, p_date date, p_statuses text[], p_training boolean)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  with ln as (
+    select l.item_code, l.unit, l.qty
+      from tandem.client_order_lines l
+      join tandem.client_orders o on o.id = l.order_id
+      join tandem.points p on p.id = o.point_id
+     where o.for_date = p_date and o.status = any(p_statuses) and coalesce(p.training, false) = p_training
+       and (p_point is null or o.point_id = p_point)),
+  st as (
+    select ln.item_code, sum(ln.qty) qty, tandem.active_chart(ln.item_code, p_date) chart
+      from ln where ln.unit = 'сет' group by ln.item_code),
+  parts as (
+    select ln.item_code, ln.unit, ln.qty, 0::numeric in_sets, ln.unit = 'сет' no_chart
+      from ln left join st on st.item_code = ln.item_code
+     where ln.unit <> 'сет' or st.chart is null
+    union all
+    select cl.ingredient_code, i.unit_id, st.qty * coalesce(nullif(cl.netto, 0), cl.brutto) / c.output_amount,
+           st.qty * coalesce(nullif(cl.netto, 0), cl.brutto) / c.output_amount, false
+      from st join tandem.charts c on c.id = st.chart
+      join tandem.chart_lines cl on cl.chart_id = c.id
+      join tandem.items i on i.code = cl.ingredient_code
+     where c.output_amount > 0
+       and not (i.item_type in ('goods', 'service') and not i.for_sale and tandem.active_chart(i.code, p_date) is null)),
+  agg as (
+    select x.item_code, x.unit, round(sum(x.qty), 3) qty, round(sum(x.in_sets), 3) in_sets, bool_or(x.no_chart) no_chart,
+           coalesce((select m.title_ru from tandem.order_menu m where m.item_code = x.item_code),
+                    (select coalesce(nullif(btrim(i.sale_name), ''), i.name) from tandem.items i where i.code = x.item_code), x.item_code) name
+      from parts x group by x.item_code, x.unit)
+  select jsonb_build_object(
+    'items', coalesce((select jsonb_agg(jsonb_build_object('item_code', a.item_code, 'name', a.name, 'unit', a.unit, 'qty', a.qty,
+               'in_sets', a.in_sets, 'no_chart', a.no_chart) order by a.no_chart, a.name) from agg a), '[]'::jsonb),
+    'sets', coalesce((select jsonb_agg(jsonb_build_object('item_code', s.item_code, 'qty', s.qty, 'has_chart', s.chart is not null,
+               'name', coalesce((select m.title_ru from tandem.order_menu m where m.item_code = s.item_code), s.item_code)) order by s.item_code)
+             from st s), '[]'::jsonb))
+$function$
 ;
 
 CREATE OR REPLACE FUNCTION tandem.corder_set_status(p_id bigint, p_to text, p_kind text, p_by text, payload jsonb, p_point text)
@@ -3626,7 +3797,8 @@ begin
   if v_by is null then return tandem.err('validation', 'Кто меняет статус — имя обязательно'); end if;
   if p_to is null or not exists (select 1 from tandem.client_order_moves where status_to = p_to) then
     return tandem.err('validation', 'Неизвестный статус: ' || coalesce(p_to, '—')); end if;
-  select * into t from tandem.client_order_moves where status_from = o.status and status_to = p_to;
+  select * into t from tandem.client_order_moves where status_from = o.status and status_to = p_to
+     and (not only_manual or o.channel = 'manual');   /* 0081 */
   if t.status_to is null then
     return jsonb_build_object('ok', false, 'error', 'conflict',
       'message', format('Заказ №%s уже «%s»%s', o.no, tandem.corder_status_name(o.status),
@@ -5917,6 +6089,12 @@ begin
     exception when raise_exception then
       return tandem.err('validation', sqlerrm);   -- 0066: «Акт по заказам клиентов не создан: …»
     end;
+  end if;
+  if action = 'corder_cal_get' then   /* 0081 */
+    return tandem.corder_month(nullif(payload->>'point_id', ''), payload->>'month', coalesce(v_user.training, false));
+  end if;
+  if action = 'corder_day_get' then
+    return tandem.corder_day(nullif(payload->>'point_id', ''), tandem.to_date(payload->>'date'), coalesce(v_user.training, false));
   end if;
   if action = 'corder_status' then return tandem.corder_set_status(v_id, payload->>'to', 'office', v_user.name, payload, null); end if;
   return tandem.err('unknown_action', 'Неизвестное действие: ' || action);
@@ -8238,6 +8416,7 @@ AS $function$
               join tandem.points p on p.id = o.point_id
              where o.for_date = p_for_date and o.status = any(tandem.corder_kitchen()) and p.training = me.tr group by l.item_code) x
       join tandem.items i on i.code = x.item_code),
+    'clients_prep', tandem.corder_prep(null, p_for_date, tandem.corder_kitchen(), me.tr),   /* 0081 */
     'client_orders', (select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'no', o.no, 'point_id', o.point_id, 'point_name', p.name,
         'kind', o.kind, 'ready_by', to_char(o.ready_by, 'HH24:MI'), 'status', o.status, 'status_name', tandem.corder_status_name(o.status),
         'in_act', (o.production_doc is not null or o.act_at is not null), 'client_name', o.client_name,
