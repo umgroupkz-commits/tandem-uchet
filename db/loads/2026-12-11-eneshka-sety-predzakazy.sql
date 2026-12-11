@@ -2,10 +2,13 @@
 -- чтобы магазин записывал их в заказ, а «Что приготовить» раскладывало по техкарте. Цены назвал Андрей 04.12.2026.
 -- Позиции учёта включаются в продажу (иначе меню заказов их не принимает). Состав для бота (composition_*) не заполнен -
 -- его даст клиент; до этого бот называет сет по названию и цене. Ещё два сета («Неделька 2», «Помощь маме») - после цен.
--- Применять к рабочей и тестовой базам; повторный прогон ничего не меняет.
+-- Применять к рабочей и тестовой базам; повторный прогон ничего не меняет. В тестовой базе (копия на 20.11.2026) этих
+-- позиций нет - там загрузка пропускается.
 do $load$
 declare who constant text := 'предзаказы 11.12.2026'; n int;
 begin
+  if not exists (select 1 from tandem.items where code in ('3846', '3850')) then
+    raise notice 'сетов 3846 и 3850 в этой базе нет - загрузка пропущена'; return; end if;
   update tandem.items set for_sale = true where code in ('3846', '3850') and active and not for_sale;
   insert into tandem.order_menu (item_code, title_ru, title_kz, unit_label, price, min_qty, step, section, ready_kind,
                                  price_checked_by, price_checked_at, sort_order, active, updated_at, updated_by)
