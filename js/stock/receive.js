@@ -1,7 +1,7 @@
 import { ask, el, fmtMoney, fmtDate, today, toast, debounce, itemPicker, linesTable, drafts, warningsText, readyNotes, commentOf,
-  withBusy, saveDoc, postDoc, showPosted, newKey, draftHint, okNum, numOf, hasNum, selectOnFocus, askSheet } from "./common.js?v=42";
-import { isoDate } from "../office/ui.js?v=42";
-import { numStr, mulRound2, sumMoney } from "../office/inputs.js?v=42";
+  withBusy, saveDoc, postDoc, showPosted, newKey, draftHint, okNum, numOf, hasNum, selectOnFocus, askSheet } from "./common.js?v=43";
+import { isoDate } from "../office/ui.js?v=43";
+import { numStr, mulRound2, sumMoney } from "../office/inputs.js?v=43";
 
 const SCN = "receive";
 const shift = (days) => { const t = new Date(); t.setDate(t.getDate() + days); return isoDate(t); };

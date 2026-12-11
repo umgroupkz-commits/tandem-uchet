@@ -1,6 +1,6 @@
-import { api, session, setSession, can, BUILD } from "./api.js?v=42";
-import { el, toast, errText, modal } from "./ui.js?v=42";
-import { fmtDateTime } from "./inputs.js?v=42";
+import { api, session, setSession, can, BUILD } from "./api.js?v=43";
+import { el, toast, errText, modal } from "./ui.js?v=43";
+import { fmtDateTime } from "./inputs.js?v=43";
 
 // Замечания разбирают администратор и собственник (сервер 0044 проверяет роль, а не права раздела:
 // в role_permissions такого раздела нет).

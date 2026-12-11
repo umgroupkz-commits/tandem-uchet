@@ -213,3 +213,63 @@ button.ghost{background:#fff;color:var(--ink2)}
 .fiscalbar .shiftbar{align-items:center;margin-top:0}
 .chkopt{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink2);min-height:40px;cursor:pointer}
 .chkopt input{width:20px;height:20px;margin:0}
+
+/* ---------- предзаказы (0081): «Лента / Календарь», календарь месяца, заказы дня, «Что приготовить», форма заказа ---------- */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
+.seg button{border:none;border-radius:0;min-height:42px;padding:6px 14px;font-weight:600;color:var(--ink2);background:#fff}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+.orders .ohead{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+.orders .card.off{opacity:.6}
+.orders .ocomm{font-size:14px;color:var(--ink2);background:var(--bg);border-radius:8px;padding:4px 8px;margin-top:4px;overflow-wrap:anywhere}
+.calnav{display:flex;align-items:center;gap:8px;margin:8px 0}
+.calnav b{flex:1;text-align:center;font-size:17px;color:var(--accent)}
+.calnav button{min-width:48px}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calgrid .wd{font-size:12px;color:var(--muted);text-align:center;padding:2px 0;font-weight:600}
+.calgrid .cd{min-height:70px;padding:4px 6px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:1px;
+  font-weight:500;text-align:left;border-radius:10px;line-height:1.2;overflow:hidden}
+.cd .dn{font-weight:700;font-size:15px}
+.cd .cn{font-size:12.5px;font-weight:700;color:var(--accent)}
+.cd .cs{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.cd .mk{font-size:10.5px;border-radius:999px;padding:0 5px;background:var(--badbg);color:var(--bad);white-space:nowrap}
+.cd .mk.warn{background:var(--warnbg);color:var(--warn)}
+.cd.out{opacity:.4}
+.cd.past{background:#FAFBFD}
+.cd.today{box-shadow:inset 0 0 0 2px var(--accent2)}
+.cd.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+.cd.sel .cn,.cd.sel .cs{color:#fff}
+.dayhead{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:16px 0 4px}
+.orders .dayhead h3{margin:0}
+.dayhead .grow{flex:1}
+.prep{margin-top:12px}
+.prep table{width:100%;border-collapse:collapse;font-size:14.5px}
+.prep th,.prep td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.prep th{font-size:12.5px;color:var(--muted);font-weight:600}
+.prep .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* узкий экран: без суммы, пометка «новый» / «ждёт оплаты» - точкой (слово не помещается) */
+@media (max-width:560px){.cd .cs{display:none}.cd .mk{font-size:0;padding:0;width:9px;height:9px;border-radius:50%;background:var(--bad)}.cd .mk.warn{background:var(--warn)}.calgrid .cd{min-height:54px;padding:3px 4px}}
+/* форма нового заказа и правки ручного заказа */
+.overlay .card.oform{max-width:620px}
+.overlay .card.oform label.fl,.oform .fl{display:block;min-height:0;font-size:12.5px;font-weight:600;color:var(--ink2);margin:10px 0 4px}
+.oform .flrow{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
+.oform .flrow .link{min-height:32px;padding:0 4px}
+.oform input:not([type=checkbox]),.oform textarea{width:100%}
+.oform textarea{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:16px;resize:vertical}
+.oform .row2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.oform .seg{display:flex}.oform .seg button{flex:1}
+.oform .sres{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:4px}
+.oform .sres button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;border:none;border-bottom:1px solid var(--line);
+  border-radius:0;font-weight:500;text-align:left;min-height:44px;margin:0}
+.oform .sres .sec{font-size:12px;font-weight:700;color:var(--muted);padding:6px 10px 2px;background:var(--bg)}
+.oform .ol{display:grid;grid-template-columns:minmax(0,1fr) 76px 34px 96px 40px;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.oform .ol .n{line-height:1.25;overflow-wrap:anywhere}.oform .ol .n i{display:block;font-style:normal;color:var(--muted);font-size:12px}
+.overlay .card.oform .ol input{text-align:center;padding:6px}
+.oform .ol .u{color:var(--muted);font-size:13px}
+.oform .ol .lsum{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.oform .ol .x{min-height:40px;padding:0;color:var(--bad)}
+.oform .tot{text-align:right;font-weight:700;font-size:17px;margin-top:8px}
+@media (max-width:520px){.oform .seg.col{flex-direction:column}.oform .seg.col button+button{border-left:none;border-top:1px solid var(--line)}.oform .row2{grid-template-columns:1fr}.oform .ol{grid-template-columns:minmax(0,1fr) 64px 84px 36px}.oform .ol .u{display:none}}
+.overlay .card .quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-bottom:8px}
+.overlay .card .quick button{min-height:44px;font-weight:500;font-size:14.5px}
+.overlay .card input.asktext{width:100%;font-size:17px;min-height:48px}

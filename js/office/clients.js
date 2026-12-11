@@ -1,8 +1,12 @@
 // Раздел «Заказы клиентов» (0049–0051): меню заказов для бота со своей ценой и отметкой «цена сверена»,
 // список заказов с журналом, настройки окон готовности и доставки. Права — раздел clients.
-import { api, can, session } from "./api.js?v=42";
-import { el, toast, errText, modal, today } from "./ui.js?v=42";
-import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=42";
+// 0081: во вкладке «Заказы» - календарь месяца, заказы выбранного дня (бота и записанные вручную) и «Что приготовить»
+// с разложенными сетами; печать - листом A4 (как на странице заказов магазина). Прежний список за период - кнопкой.
+import { api, can, session } from "./api.js?v=43";
+import { el, toast, errText, modal, today } from "./ui.js?v=43";
+import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=43";
+import { printHtml } from "../kassa/receipt.js?v=43";
+import * as U from "../kassa/orders-util.js?v=43";
 
 const UNITS = ["кг", "шт", "сет"];
 const READY = { fresh: "печём под заказ", stock: "с витрины" };
@@ -22,7 +26,8 @@ const TABS = [["menu", "Меню заказов"], ["orders", "Заказы"], [
 let root, body, tabsBar, tab = "menu";
 // Номер последней отрисовки: ответ на устаревший запрос не рисуется поверх нового.
 let seq = 0;
-const ord = { from: today(), to: today(), status: "" };
+// view - «Календарь» (cal) или прежний список за период (list); month/day - открытые в календаре месяц и день.
+const ord = { from: today(), to: today(), status: "", view: "cal", month: today().slice(0, 7), day: today() };
 
 // Настройки на сервере правят только собственник и администратор (право раздела clients:edit есть и у технолога).
 const canSettings = () => { const s = session(); return can("clients", "edit") && !!s && !!s.user && ["owner", "admin"].includes(s.user.role); };
@@ -155,10 +160,69 @@ function drawSettings(s) {
   body.append(el("div", { class: "dim", style: "margin-bottom:8px" }, "Правила, по которым бот принимает заказы. Меняют собственник и администратор."), card);
 }
 
+const ordSwitch = () => el("div", { class: "tools" },
+  el("button", { class: ord.view === "cal" ? "" : "ghost", onclick: () => { ord.view = "cal"; draw(); } }, "Календарь"),
+  el("button", { class: ord.view === "list" ? "" : "ghost", onclick: () => { ord.view = "list"; draw(); } }, "Список за период"));
+
+// Календарь (0081): месяц - число заказов и сумма по дням (без отказов и отмен), ниже - заказы выбранного дня
+// (по нажатию - окно заказа с журналом) и «Что приготовить» (все заказы дня, кроме отказов и отмен; сеты разложены).
+async function drawOrdersCal(n) {
+  const [m, d] = await Promise.all([api("corder_cal_get", { month: ord.month }), ord.day ? api("corder_day_get", { date: ord.day }) : Promise.resolve(null)]);
+  if (n !== seq) return;
+  body.innerHTML = "";
+  body.append(ordSwitch());
+  const go = (month, day) => { ord.month = month; ord.day = day; draw(); };
+  body.append(el("div", { class: "ocal-nav" },
+    el("button", { class: "ghost", "aria-label": "Прошлый месяц", onclick: () => go(U.addMonth(ord.month, -1), null) }, "‹"),
+    el("b", {}, U.monthTitle(ord.month)),
+    el("button", { class: "ghost", "aria-label": "Следующий месяц", onclick: () => go(U.addMonth(ord.month, 1), null) }, "›"),
+    el("button", { class: "ghost", onclick: () => go(today().slice(0, 7), today()) }, "Сегодня")));
+  if (!m.ok) { body.append(el("div", { class: "err" }, errText(m))); return; }
+  const g = el("div", { class: "ocal" }, ...U.WD_SHORT.map((w) => el("div", { class: "wd" }, w)));
+  for (const c of U.calCells(ord.month, m.days, today(), ord.day).flat()) {
+    g.append(el("button", { class: [c.inMonth ? "" : "out", c.today ? "today" : "", c.sel ? "sel" : ""].filter(Boolean).join(" "),
+      title: c.n ? U.ordersWord(c.n) + " на " + fmtMoney(c.sum) : "", onclick: () => go(U.monthOf(c.date), c.date) },
+      el("span", { class: "dn" }, String(c.day)),
+      c.n ? el("span", { class: "cn" }, c.n + " зак.") : null,
+      c.n ? el("span", { class: "cs" }, fmtMoney(c.sum)) : null,
+      c.new ? el("span", { class: "mk" }, "новый") : c.wait ? el("span", { class: "mk warn" }, "ждёт оплаты") : null));
+  }
+  body.append(g);
+  if (!ord.day) { body.append(el("div", { class: "dim", style: "margin-top:10px" }, "Нажмите на число - ниже появятся заказы этого дня и «Что приготовить».")); return; }
+  if (!d || !d.ok) { body.append(el("div", { class: "err" }, errText(d))); return; }
+  const list = d.orders || [], s = U.daySum(list);
+  body.append(el("div", { class: "tools", style: "margin-top:16px" },
+    el("b", { style: "font-size:16px;color:var(--accent)" }, U.dayTitle(ord.day)),
+    el("span", { class: "dim" }, s.n ? U.ordersWord(s.n) + " на " + fmtMoney(s.sum) : "заказов нет"),
+    list.length ? el("button", { class: "ghost", onclick: () => printHtml(U.dayPrintHtml({ date: ord.day, orders: list, prep: d.prep })) }, "Печать") : null));
+  const t = el("table");
+  t.append(el("tr", {}, ...["К часу", "№", "Клиент", "Получение", "Что заказали", "Сумма", "Статус", "Кто принял"].map((h) => el("th", {}, h))));
+  for (const o of list) t.append(el("tr", { class: "row" + (U.ACTIVE(o) ? "" : " off"), onclick: () => openOrder(o.id) },
+    el("td", {}, o.ready_by), el("td", {}, String(o.no)),
+    el("td", {}, o.client_name || "-", el("div", { class: "dim" }, U.phoneView(o.client_phone))),
+    el("td", {}, o.kind === "delivery" ? "доставка: " + (o.address || "") : "самовывоз: " + o.point_name,
+      o.channel === "manual" ? null : el("div", {}, el("span", { class: "tag" }, "WhatsApp"))),
+    el("td", {}, U.linesText(o.lines), o.comment ? el("div", { class: "dim" }, o.comment) : null),
+    el("td", { class: "num" }, fmtMoney(o.total)), el("td", {}, o.status_name), el("td", {}, o.confirmed_by || "")));
+  if (!list.length) t.append(el("tr", {}, el("td", { colspan: 8, class: "dim" }, "Заказов на этот день нет")));
+  body.append(el("div", { class: "card", style: "padding:0;overflow:auto" }, t));
+  const rows = U.prepTableRows(d.prep), sets = (d.prep && d.prep.sets) || [];
+  const pt = el("table");
+  pt.append(el("tr", {}, el("th", {}, "Позиция"), el("th", {}, "Ед."), el("th", { class: "num" }, "Всего"), el("th", { class: "num" }, "из них в сетах")));
+  for (const r of rows) pt.append(el("tr", {}, el("td", {}, r.name, r.no_chart ? el("span", { class: "tag bad", style: "margin-left:6px" }, "сет без техкарты - уточните состав") : null),
+    el("td", {}, r.unit), el("td", { class: "num" }, r.qty), el("td", { class: "num" }, r.in_sets)));
+  if (!rows.length) pt.append(el("tr", {}, el("td", { colspan: 4, class: "dim" }, "Готовить нечего: заказов нет или все отменены")));
+  body.append(el("h3", { style: "margin:14px 0 6px" }, "Что приготовить на " + U.dayTitle(ord.day)),
+    el("div", { class: "card", style: "padding:0;overflow:auto" }, pt),
+    ...(sets.length ? [el("div", { class: "dim" }, "Сеты в заказах: " + sets.map((x) => x.name + " - " + U.qtyStr(x.qty) + (x.has_chart ? "" : " (нет техкарты)")).join("; "))] : []));
+}
+
 async function drawOrders(n) {
+  if (ord.view === "cal") return drawOrdersCal(n);
   const r = await api("corder_list", { date_from: ord.from, date_to: ord.to, status: ord.status });
   if (n !== seq) return;
   body.innerHTML = "";
+  body.append(ordSwitch());
   const from = el("input", { type: "date", value: ord.from, onchange: (e) => { if (e.target.value) { ord.from = e.target.value; draw(); } } });
   const to = el("input", { type: "date", value: ord.to, onchange: (e) => { if (e.target.value) { ord.to = e.target.value; draw(); } } });
   body.append(el("div", { class: "tools" }, el("span", {}, "Дата заказа с"), from, el("span", {}, "по"), to));
@@ -181,6 +245,8 @@ async function openOrder(id) {
   m.root.append(
     el("div", {}, `${o.client_name || "—"}, +${o.client_phone}, язык: ${o.lang === "kz" ? "казахский" : "русский"}`),
     el("div", {}, o.kind === "delivery" ? `Доставка: ${o.address}` : `Самовывоз: ${o.point_name}`, ` · ${fmtDate(o.for_date)} к ${o.ready_by}`),
+    el("div", { class: "dim" }, o.channel === "manual" ? "Записан вручную" + (o.confirmed_by ? ": " + o.confirmed_by : "") : "Из WhatsApp"),
+    ...(o.comment ? [el("div", {}, "Комментарий: " + o.comment)] : []),   // append(null) печатает «null»
     el("table", {}, ...o.lines.map((l) => el("tr", {}, el("td", {}, l.title), el("td", { class: "num" }, `${l.qty} ${l.unit}`), el("td", { class: "num" }, fmtMoney(l.sum))))),
     el("div", { style: "font-weight:700" }, "Итого: " + fmtMoney(o.total)),
     el("h3", {}, "Журнал"),

@@ -1,5 +1,5 @@
-import { api, can } from "./api.js?v=42";
-import { el, toast, modal, errText, saveFailed, confirmDlg, fmt } from "./ui.js?v=42";
+import { api, can } from "./api.js?v=43";
+import { el, toast, modal, errText, saveFailed, confirmDlg, fmt } from "./ui.js?v=43";
 
 let root, data, pts;
 // Склады — по алфавиту, выключенные внизу: «Учебный склад кухни» стоял последним из 30 в порядке точек.

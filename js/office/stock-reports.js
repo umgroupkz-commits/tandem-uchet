@@ -1,10 +1,10 @@
 // Вкладки отчётов склада: продажи точек, оборотная ведомость, заявки и план выпечки, «готовым со
 // склада», расход для 1С, отчёты (прибыль, закупки, продажи по блюдам) и «Готовность». Журнал и форма
 // документа — stock.js.
-import { api, LONG_MS } from "./api.js?v=42";
-import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=42";
-import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=42";
-import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=42";
+import { api, LONG_MS } from "./api.js?v=43";
+import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=43";
+import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=43";
+import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=43";
 const editDoc = (id) => hooks.editDoc(id);
 
 // ---------- общее для отчётов ----------
@@ -459,13 +459,23 @@ export async function loadOrders() {
     const late = r.client_orders.filter((o) => !o.in_act);
     const only = (r.clients || []).filter((c) => !r.plan.some((p) => p.item_code === c.item_code));
     out.append(el("h3", { style: "margin:14px 0 6px" }, "Заказы клиентов"),
-      only.length ? el("div", { class: "dim" }, "Только в заказах клиентов: " + only.map((c) => `${c.name} — ${fmt(c.qty)} ${c.unit || ""}`).join(", ")) : null,
+      // append(null) печатал «null» под заголовком, когда все позиции заказов есть в плане (0081)
+      ...(only.length ? [el("div", { class: "dim" }, "Только в заказах клиентов: " + only.map((c) => `${c.name} - ${fmt(c.qty)} ${c.unit || ""}`).join(", "))] : []),
       el("div", { class: "card", style: "padding:0;overflow:auto" }, el("table", {},
         el("tr", {}, ...["К часу", "№", "Точка", "Состав", "Статус", ""].map((h) => el("th", {}, h))),
         ...r.client_orders.map((o) => el("tr", {}, el("td", {}, o.ready_by), el("td", {}, String(o.no)),
           el("td", {}, (o.kind === "delivery" ? "доставка, " : "самовывоз, ") + o.point_name),
           el("td", {}, (o.lines || []).map((l) => `${l.title} ${fmt(l.qty)} ${l.unit}`).join("; ")),
           el("td", {}, o.status_name), el("td", {}, o.in_act ? el("span", { class: "tag ok" }, "в акте") : el("span", { class: "tag bad" }, "после акта")))))));
+    // 0081: в заказах дня есть сеты - кухне нужен их состав: сеты разложены по техкарте (упаковка не показывается),
+    // «из них в сетах» - сколько из «Всего» пришло из сетов. Без телефонов: это лист кухни.
+    const cp = r.clients_prep || {};
+    if ((cp.sets || []).length) out.append(el("h4", { style: "margin:12px 0 6px" }, "Что приготовить по заказам клиентов (сеты разложены)"),
+      el("div", { class: "card", style: "padding:0;overflow:auto" }, el("table", {},
+        el("tr", {}, el("th", {}, "Позиция"), el("th", {}, "Ед."), el("th", { class: "num" }, "Всего"), el("th", { class: "num" }, "из них в сетах")),
+        ...(cp.items || []).map((x) => el("tr", {}, el("td", {}, x.name, x.no_chart ? el("span", { class: "tag bad", style: "margin-left:6px" }, "сет без техкарты - уточните состав") : null),
+          el("td", {}, x.unit || ""), el("td", { class: "num" }, fmt(x.qty)), el("td", { class: "num" }, Number(x.in_sets) > 0 ? fmt(x.in_sets) : ""))))),
+      el("div", { class: "dim" }, "Сеты в заказах: " + cp.sets.map((x) => `${x.name} - ${fmt(x.qty)}` + (x.has_chart ? "" : " (нет техкарты)")).join("; ")));
     // Право - как у сервера (corder_docs_save): акт производства (doc:production:edit) в разделе склада (stock:edit); 0079 - и
     // перемещение в точку выдачи (doc:transfer:edit), без него сервер откажет понятной причиной.
     if (late.length && perms().includes("doc:production:edit") && perms().includes("doc:transfer:edit") && perms().includes("stock:edit")) out.append(el("div", { class: "actions" }, el("button", { onclick: async (e) => {
@@ -773,7 +783,7 @@ async function upload1c(input, btn) {
     let wb;
     try {
       const buf = await file.arrayBuffer();
-      const { loadXlsx } = await import("./stock.js?v=42");
+      const { loadXlsx } = await import("./stock.js?v=43");
       await loadXlsx();
       wb = window.XLSX.read(new Uint8Array(buf), { type: "array" });
     } catch (e) { toast("Файл не прочитан: " + (e && e.message || e), "bad"); return; }

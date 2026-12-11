@@ -103,3 +103,19 @@ td button.link.cell{padding:0;font:inherit;text-align:left;text-decoration:under
 /* Печать сводного плана выпечки: только таблица, без меню и кнопок. */
 .printonly{display:none}
 @media print{.printonly{display:inline!important}.top,#menu,.tabs,.tools,.actions,details,button,nav,.noprint{display:none!important}body,.card{background:#fff;box-shadow:none}}
+/* ---------- заказы клиентов: календарь месяца (0081) ---------- */
+.ocal-nav{display:flex;align-items:center;gap:8px;margin:4px 0 8px}
+.ocal-nav b{min-width:170px;text-align:center;font-size:16px;color:var(--accent)}
+.ocal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:780px}
+.ocal .wd{font-size:11px;text-transform:uppercase;color:var(--muted);text-align:center;font-weight:700}
+.ocal button{min-height:66px;padding:4px 6px;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;font-weight:500;
+  background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ocal .dn{font-weight:700}
+.ocal .cn{font-size:12px;font-weight:700;color:var(--accent)}
+.ocal .cs{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.ocal .mk{font-size:10.5px;border-radius:999px;padding:0 5px;background:var(--badbg);color:var(--bad);white-space:nowrap}
+.ocal .mk.warn{background:#FCF3E1;color:#8A6412}
+.ocal .out{opacity:.4}
+.ocal .today{box-shadow:inset 0 0 0 2px var(--accent2)}
+.ocal .sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+.ocal .sel .cn,.ocal .sel .cs{color:#fff}

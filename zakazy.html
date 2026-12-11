@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1F3864">
+<title>Тандем KZ - заказы клиентов</title>
+<link rel="stylesheet" href="kassa.css?v=43">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <h1>Заказы клиентов</h1>
+  <p class="sub">Тандем KZ · предзаказы, календарь, что приготовить · сборка 43</p>
+  <label for="lpoint">Точка</label>
+  <select id="lpoint"><option value="">Загружаю точки…</option></select>
+  <label for="lpin">Код точки</label>
+  <input id="lpin" type="password" inputmode="numeric" autocomplete="off">
+  <label for="lwho">Ваше имя</label>
+  <input id="lwho" placeholder="Например: Наталья" autocomplete="off" maxlength="100">
+  <button id="lbtn" class="primary big">Войти</button>
+  <div class="err" id="lerr" role="alert"></div>
+  <a class="link" href="help.html#zakazy">Памятка: как вести заказы клиентов</a>
+  <a class="link" href="index.html">Дневной отчёт точки</a>
+  <a class="link" href="kassa.html">Касса</a>
+</div>
+
+<div id="shell" hidden>
+  <header class="top">
+    <div class="who">
+      <div class="brand" id="pname">Заказы клиентов</div>
+      <button class="link" id="whobtn" title="Сменить имя"></button>
+    </div>
+    <a class="link" href="help.html#zakazy" target="_blank" rel="noopener">Памятка</a>
+    <button class="link" id="fbbtn" title="Сообщить о проблеме или неудобстве">Замечание</button>
+    <button class="link" id="logout">Выйти</button>
+  </header>
+  <main id="orders" class="orders"></main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="config.js?v=43"></script>
+<script src="js/feedback.js?v=43"></script>
+<script src="js/tour.js?v=43"></script>
+<script type="module" src="js/zakazy/app.js?v=43"></script>
+</body>
+</html>

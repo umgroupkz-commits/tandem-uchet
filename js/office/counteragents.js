@@ -1,5 +1,5 @@
-import { api, can } from "./api.js?v=42";
-import { el, toast, debounce, modal, errText, saveFailed } from "./ui.js?v=42";
+import { api, can } from "./api.js?v=43";
+import { el, toast, debounce, modal, errText, saveFailed } from "./ui.js?v=43";
 
 const KINDS = { supplier: "поставщик", customer: "покупатель", employee: "сотрудник", other: "прочее" };
 let root, state = { q: "", kind: "", page: 1 }, table, pager;

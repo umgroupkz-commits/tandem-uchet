@@ -8,8 +8,8 @@ import { fileURLToPath } from "url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // proverka-kassy.html - план проверки кассы: номер сборки в нём сверяют с экраном входа кассы
-const files = ["office.html", "stock.html", "index.html", "kassa.html", "order.html", "test.html", "proverka-kassy.html", "pechat.html",
-  ...["js/office", "js/stock", "js/kassa", "js/order"].flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".js")).map((f) => d + "/" + f))];
+const files = ["office.html", "stock.html", "index.html", "kassa.html", "order.html", "zakazy.html", "test.html", "proverka-kassy.html", "pechat.html",
+  ...["js/office", "js/stock", "js/kassa", "js/order", "js/zakazy"].flatMap((d) => fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith(".js")).map((f) => d + "/" + f))];
 const api = fs.readFileSync(path.join(root, "js/office/api.js"), "utf8");
 const cur = Number((api.match(/export const BUILD = (\d+);/) || [])[1] || 0);
 const next = Number(process.argv[2]) || cur + 1;
