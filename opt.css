@@ -1,0 +1,147 @@
+/* Опт: страница водителя (opt.html, 0083). Палитра, кнопки, вход, тост и маленькие окна - из kassa.css; здесь - раскладка
+   для телефона: одна колонка, шапка уезжает при прокрутке, вкладки прилипают к верху, окно заявки - во весь экран. */
+body.opt{background:var(--bg)}
+body.opt #shell{display:block;height:auto;min-height:100%}
+body.noscroll{overflow:hidden}
+.mockbar{background:var(--warnbg);color:var(--warn);font-weight:600;font-size:14px;text-align:center;padding:8px 12px;border-bottom:1px solid #EBD9AE}
+
+/* ---------- шапка и вкладки ---------- */
+body.opt header.top{gap:0 8px;padding:4px 10px}
+.hdate{font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbtns{display:flex;flex-wrap:wrap;margin-left:auto}
+.hbtns .link{padding:4px 7px}
+.otabs{position:sticky;top:0;z-index:6;display:flex;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 2px 6px rgba(27,36,48,.06)}
+.otabs button{flex:1;border:none;border-radius:0;background:none;min-height:50px;font-size:16px;color:var(--ink2);border-bottom:3px solid transparent;padding:6px 4px}
+.otabs button[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent)}
+
+/* ---------- содержимое ---------- */
+.omain{max-width:720px;margin:0 auto;padding:12px 12px 48px}
+.osec{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:17px;color:var(--accent);margin:18px 0 8px}
+.osec .dim{font-weight:500}
+.obar{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px}
+.obar button{flex:1 1 150px;min-height:50px}
+.ostate{padding:32px 12px;text-align:center;color:var(--ink2)}
+.ostate .err{margin:0 0 12px}
+.pad{padding:8px 2px}
+.note.bad{background:var(--badbg);color:var(--bad)}
+.note{overflow-wrap:anywhere}
+.ocard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 10px}
+.ocard.hold{border-color:#E2C27A;box-shadow:inset 4px 0 0 var(--warn)}
+.ocard.off{opacity:.65}
+.ocard.off .osum{text-decoration:line-through}
+.ohead{display:flex;align-items:flex-start;gap:8px}
+.oname{flex:1;min-width:0;font-weight:700;font-size:16.5px;line-height:1.3;overflow-wrap:anywhere}
+.oname .pill{margin-left:6px;vertical-align:2px}
+.osum{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700}
+.oaddr{color:var(--ink2);font-size:14.5px;margin-top:2px;overflow-wrap:anywhere}
+.ometa{display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;font-size:14.5px}
+.ometa .dim{font-size:14px}
+a.tel{display:inline-flex;align-items:center;min-height:44px;font-weight:600;color:var(--accent2)}
+.odebt{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;font-size:15px;margin-top:2px}
+.odebt b{font-variant-numeric:tabular-nums}
+.odebt.bad b{color:var(--bad)}.odebt.warn b{color:var(--warn)}.odebt.ok b{color:var(--ok)}
+.odebt.bad .over{color:var(--bad);font-weight:600;font-size:14px}
+.ochiprow{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.omini{border-top:1px dashed var(--line);margin-top:10px;padding-top:8px}
+.omini .mrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.omini .mrow .osum{margin-left:auto}
+.omini .note{margin:6px 0 0}
+.olist{list-style:none;margin:8px 0 0;padding:0;font-size:14.5px}
+.olist li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid #F0F2F6}
+.olist li:last-child{border-bottom:none}
+.olist .q{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink2)}
+.ocomm{font-size:14px;color:var(--ink2);background:var(--bg);border-radius:8px;padding:6px 8px;margin-top:6px;overflow-wrap:anywhere}
+.oinfo{font-size:13.5px;color:var(--muted);margin-top:6px}
+.oact{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.oact button{flex:1 1 120px}
+button.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+button.bad{background:#fff;border-color:var(--bad);color:var(--bad)}
+button.sm{min-height:44px;padding:6px 12px;flex:0 0 auto}
+details.rest{margin-top:14px}
+details.rest>summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:50px;padding:0 12px;border:1px solid var(--line);border-radius:12px;
+  background:#fff;font-weight:600;color:var(--accent);cursor:pointer;margin-bottom:10px}
+details.rest>summary::-webkit-details-marker{display:none}
+details.rest>summary::before{content:"▸";font-size:14px}
+details.rest[open]>summary::before{content:"▾"}
+.holds{margin-bottom:6px}
+
+/* ---------- деньги ---------- */
+.omain .kpis{grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0}
+.omain .kpi{padding:8px 10px}
+.omain .kpi b{font-size:17px}
+.cashrow2{display:flex;justify-content:space-between;align-items:baseline;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:8px 0;font-size:15.5px}
+.cashrow2 b{font-variant-numeric:tabular-nums;font-size:18px}
+.cashrow2.due{border:2px solid var(--accent)}
+.cashrow2.due b{font-size:26px;color:var(--accent)}
+.plist{background:#fff;border:1px solid var(--line);border-radius:12px;padding:2px 12px}
+.prow{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #F0F2F6;font-size:14.5px}
+.prow:last-child{border-bottom:none}
+.prow .t{color:var(--muted);font-variant-numeric:tabular-nums}
+.prow .n{flex:1;min-width:140px;overflow-wrap:anywhere}
+.prow b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.prow.off b,.prow.off .n{text-decoration:line-through;color:var(--muted)}
+.prow .why{flex-basis:100%;font-size:13px;color:var(--bad)}
+
+/* ---------- окно во весь экран: заявка, новый магазин ---------- */
+.odlg{position:fixed;inset:0;z-index:40;background:rgba(27,36,48,.45);display:flex;justify-content:center;align-items:stretch}
+.sheet{background:var(--bg);width:100%;max-width:720px;display:flex;flex-direction:column;height:100%}
+@media (min-width:760px){.odlg{padding:24px}.sheet{border-radius:16px;overflow:hidden;box-shadow:0 10px 40px rgba(27,36,48,.3)}}
+.shead{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 14px;background:#fff;border-bottom:2px solid var(--accent)}
+.shead h3{flex:1;min-width:0;margin:0;font-size:17px;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shead .x{min-width:48px;font-size:26px;font-weight:400;border:none;background:none;color:var(--ink2)}
+.sbody{flex:1;min-height:0;overflow-y:auto;padding:4px 14px 18px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sfoot{background:#fff;border-top:1px solid var(--line);padding:8px 14px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -4px 12px rgba(27,36,48,.06)}
+.sfoot .tot{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:15px}
+.sfoot .tot b{font-size:22px;font-variant-numeric:tabular-nums}
+.sfoot .lim{font-size:13.5px;color:var(--ink2)}
+.sfoot .warnline{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:6px 10px;font-weight:600;font-size:14px;margin-top:6px}
+.sfoot .err{min-height:0;margin-top:6px}
+.sfoot .btns{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}
+.sfoot .btns button{min-height:52px;font-size:17px}
+.sheet .fl{display:block;font-size:13px;font-weight:600;color:var(--ink2);margin:14px 0 5px}
+.sheet input:not([type=checkbox]),.sheet textarea{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:#fff}
+.sheet textarea{min-height:70px;resize:vertical;font:inherit;font-size:16px}
+.fhint{font-size:13.5px;color:var(--ink2);margin-top:5px}
+.fhint.bad{color:var(--bad);font-weight:600}
+.fhint.warn{color:var(--warn)}
+.blist{border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:6px;max-height:52vh;overflow:auto}
+.blist button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;border:none;border-bottom:1px solid var(--line);border-radius:0;
+  text-align:left;min-height:54px;font-weight:600;background:#fff}
+.blist button:last-child{border-bottom:none}
+.blist small{font-weight:400;color:var(--muted);font-size:13px}
+.picked{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 6px 6px 12px}
+.picked .pk{flex:1;min-width:0;display:flex;flex-direction:column}
+.picked small{color:var(--muted);font-size:13px}
+.ochips{display:flex;gap:6px;overflow-x:auto;padding:8px 0;scrollbar-width:thin}
+.ochips button{flex:0 0 auto;border-radius:999px;min-height:44px;padding:6px 14px;font-weight:500;font-size:14.5px;white-space:nowrap}
+.ochips button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.ochips button.cart{border-color:var(--accent2);color:var(--accent2)}
+.ochips button.cart[aria-pressed=true]{background:var(--accent2);color:#fff}
+.pnote{font-size:13px;color:var(--muted);margin:2px 0 6px}
+.irow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 12px;margin-bottom:6px}
+.irow.on{border-color:var(--accent2);box-shadow:inset 3px 0 0 var(--accent2)}
+.irow .in{font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.irow .ip{font-size:13.5px;color:var(--ink2);margin-top:2px}
+.irow .ip b{color:var(--accent);font-variant-numeric:tabular-nums}
+.irow .iw{grid-column:1/-1;font-size:13px;color:var(--warn);font-weight:600}
+.irow .iw:empty{display:none}
+.stepper{display:flex;align-items:center;gap:4px}
+.stepper button{width:44px;min-height:44px;padding:0;font-size:22px;font-weight:500}
+.sheet .stepper input{width:58px;min-height:44px;text-align:center;padding:4px;font-size:17px;font-variant-numeric:tabular-nums}
+.sheet .stepper input.badq{border-color:var(--bad);background:var(--badbg)}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.days button{min-height:46px;padding:0;font-weight:600}
+.days button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* ---------- маленькие окна: оплата, причина, сообщение ---------- */
+.overlay .card p{margin:0 0 8px;color:var(--ink2);font-size:15px;overflow-wrap:anywhere}
+.overlay .card .fl{display:block;min-height:0;font-size:13px;font-weight:600;color:var(--ink2);margin:10px 0 5px}
+.overlay .card input.amount{width:100%;min-height:58px;font-size:26px;text-align:right;font-variant-numeric:tabular-nums}
+.overlay .card .err{min-height:0}
+.paybig{display:grid;gap:8px;margin-top:10px}
+.overlay .card .paybig button{min-height:58px;font-size:18px;margin:0;background:var(--accent);border-color:var(--accent);color:#fff}
+.overlay .card .paybig button[data-m=cash]{background:var(--ok);border-color:var(--ok)}
+.overlay .card .note{margin:8px 0 0}
+
+body.obusy #main button{pointer-events:none;opacity:.55}
+@media (max-width:380px){.omain .kpi span{font-size:11px;letter-spacing:0}.omain .kpi b{font-size:15px}.hbtns .link{padding:4px 5px;font-size:13.5px}}

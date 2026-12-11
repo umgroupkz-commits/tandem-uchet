@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1F3864">
 <meta name="robots" content="noindex">
 <title>Тандем KZ - проверка принтера чеков</title>
-<link rel="stylesheet" href="kassa.css?v=44">
+<link rel="stylesheet" href="kassa.css?v=45">
 <style>
   /* Проверка принтера без входа и без продажи: пробный чек печатает тот же код, что и настоящий (js/kassa/receipt.js) */
   .login{max-width:470px}
@@ -40,7 +40,7 @@
 <div id="check" class="login" hidden>
  <div>
   <h1>Проверка принтера чеков</h1>
-  <p class="sub">Пробный чек · сборка 44</p>
+  <p class="sub">Пробный чек · сборка 45</p>
   <p>Пробный чек - не продажа: в учёт и в налоговую он не попадает. Печатать можно сколько угодно раз.</p>
   <label id="wlab">Ширина ленты</label>
   <div class="pick" role="group" aria-labelledby="wlab">
@@ -64,9 +64,9 @@
  </div>
  <div class="sample"><h2>Образец</h2><iframe id="sample" title="Образец пробного чека" tabindex="-1"></iframe></div>
 </div>
-<script src="config.js?v=44"></script>
+<script src="config.js?v=45"></script>
 <script type="module">
-  import { receiptHtml, printHtml, tape, tapeStep } from "./js/kassa/receipt.js?v=44";
+  import { receiptHtml, printHtml, tape, tapeStep } from "./js/kassa/receipt.js?v=45";
   const $ = (id) => document.getElementById(id);
   const KEY = "tandem_tape_paper";
   const mid = (t, n) => " ".repeat(Math.max(0, Math.floor((n - t.length) / 2))) + t;

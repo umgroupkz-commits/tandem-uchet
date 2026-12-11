@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F3864">
+<title>Тандем KZ - опт, заявки магазинов</title>
+<link rel="stylesheet" href="kassa.css?v=45">
+<link rel="stylesheet" href="opt.css?v=45">
+</head>
+<body class="opt">
+<div id="mockbar" class="mockbar" hidden>Пробный режим: магазины и заявки выдуманные, на сервер ничего не уходит. Код 1111 - водитель, 2222 - собственник.</div>
+
+<div id="login" class="login" hidden>
+  <h1>Опт: заявки магазинов</h1>
+  <p class="sub">Тандем KZ · маршрут, заявки, оплаты · сборка 45</p>
+  <label for="lpin">Код</label>
+  <input id="lpin" type="password" inputmode="numeric" autocomplete="off">
+  <p class="dim">Код водителя или собственника - тот же, что для журнала развоза. Телефон его запомнит до «Выйти».</p>
+  <button id="lbtn" class="primary big">Войти</button>
+  <div class="err" id="lerr" role="alert"></div>
+  <a class="link" href="help.html#opt">Памятка: как вести опт</a>
+  <a class="link" href="index.html">Журнал развоза</a>
+</div>
+
+<div id="shell" hidden>
+  <header class="top">
+    <div class="who">
+      <div class="brand" id="brand">Опт</div>
+      <div class="hdate" id="hdate"></div>
+    </div>
+    <div class="hbtns">
+      <button class="link" id="refresh">Обновить</button>
+      <a class="link" href="help.html#opt" target="_blank" rel="noopener">Памятка</a>
+      <button class="link" id="fbbtn" title="Сообщить о проблеме или неудобстве">Замечание</button>
+      <button class="link" id="logout">Выйти</button>
+    </div>
+  </header>
+  <nav class="otabs" role="tablist" aria-label="Разделы">
+    <button id="tab-route" role="tab" aria-selected="true">Маршрут</button>
+    <button id="tab-orders" role="tab" aria-selected="false">Заявки</button>
+    <button id="tab-money" role="tab" aria-selected="false">Деньги</button>
+  </nav>
+  <main id="main" class="omain"></main>
+</div>
+<div id="toast" class="toast" hidden role="status"></div>
+<script src="config.js?v=45"></script>
+<script src="js/feedback.js?v=45"></script>
+<script type="module" src="js/opt/app.js?v=45"></script>
+</body>
+</html>

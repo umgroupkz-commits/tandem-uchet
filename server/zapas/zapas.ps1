@@ -84,7 +84,7 @@ switch ($Chto) {
         $ErrorActionPreference = 'Continue'; & $ts funnel --bg --https=$port $local 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'
         Start-Sleep -Seconds 3
         if (-not (Otkryt)) { throw 'программа работает, но публичный адрес не открылся: tailscale funnel status' }
-        "ЗАПАСНОЙ СЕРВЕР ВКЛЮЧЁН: $(Adres)/kassa.html - касса, $(Adres)/ - отчёт точки, $(Adres)/order.html - заявка, $(Adres)/zakazy.html - заказы клиентов, $(Adres)/office.html - бэк-офис"
+        "ЗАПАСНОЙ СЕРВЕР ВКЛЮЧЁН: $(Adres)/kassa.html - касса, $(Adres)/ - отчёт точки, $(Adres)/order.html - заявка, $(Adres)/zakazy.html - заказы клиентов, $(Adres)/opt.html - опт (водитель), $(Adres)/office.html - бэк-офис"
         'Коды и PIN прежние. Когда рабочий вернётся: сначала zapas.ps1 stop, потом «Возврат» в server/README.md.'
     }
     'stop' { Pogasit; 'запасной выключен, публичный адрес закрыт' }

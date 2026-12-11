@@ -444,21 +444,24 @@ SECTIONS.users = async (ctx) => {
         "doc:production:edit", "doc:production:view", "doc:transfer:edit", "doc:transfer:view",
         "doc:sale:edit", "doc:sale:view", "doc:writeoff:edit", "doc:writeoff:view",
         "nomenclature:edit", "nomenclature:view", "stock:edit", "stock:view", "stores:edit", "stores:view",
-        "users:edit", "users:view", "leads:view"] },   // leads:view - раздел «Заявки WhatsApp» (0061)
+        "users:edit", "users:view", "leads:view",   // leads:view - раздел «Заявки WhatsApp» (0061)
+        "opt:edit", "opt:view"] },   // 0083: опт
     zz_test_buh: { role: "accountant", name: "ZZ_TEST_Бухгалтер",
       perms: ["charts:view", "clients:view", "counteragents:edit", "counteragents:view",
         "doc:invoice_in:edit", "doc:invoice_in:view", "doc:invoice_out:edit", "doc:invoice_out:view",
-        "doc:resort:edit", "doc:resort:view", "doc:sale:edit", "doc:sale:view", "nomenclature:view", "stock:edit", "stock:view", "stores:view"] },
+        "doc:resort:edit", "doc:resort:view", "doc:sale:edit", "doc:sale:view", "nomenclature:view", "stock:edit", "stock:view", "stores:view",
+        "opt:edit", "opt:view"] },   // 0083: опт - смотреть и отмечать ЭСФ
     // 0072: технолог-бухгалтер - технолог + кладовщик + бухгалтер, без пользователей, правки складов и заявок WhatsApp.
     zz_test_techbuh: { role: "techbuh", name: "ZZ_TEST_Технолог-бухгалтер",
       perms: ["charts:edit", "charts:view", "clients:edit", "clients:view", "counteragents:edit", "counteragents:view",
         "doc:inventory:edit", "doc:inventory:view", "doc:invoice_in:edit", "doc:invoice_in:view", "doc:invoice_out:edit", "doc:invoice_out:view",
         "doc:production:edit", "doc:production:view", "doc:resort:edit", "doc:resort:view", "doc:sale:edit", "doc:sale:view", "doc:transfer:edit", "doc:transfer:view",
-        "doc:writeoff:edit", "doc:writeoff:view", "nomenclature:edit", "nomenclature:view", "stock:edit", "stock:view", "stores:view"] },
+        "doc:writeoff:edit", "doc:writeoff:view", "nomenclature:edit", "nomenclature:view", "stock:edit", "stock:view", "stores:view",
+        "opt:edit", "opt:view"] },   // 0083
     zz_test_tech: { role: "technologist", name: "ZZ_TEST_Технолог",
       perms: ["charts:edit", "charts:view", "clients:edit", "clients:view", "counteragents:view",
         "doc:production:edit", "doc:production:view", "doc:sale:view", "nomenclature:edit", "nomenclature:view",
-        "stock:edit", "stock:view", "stores:view"] },
+        "stock:edit", "stock:view", "stores:view", "opt:view"] },   // 0083: технолог видит опт (план кухни)
   };
   const same = (a, b) => Array.isArray(a) && a.length === b.length && a.slice().sort().join("|") === b.slice().sort().join("|");
   const ids = {};
@@ -3356,6 +3359,314 @@ SECTIONS.tolko_magazin = async (ctx) => {
   check("только магазин: отметку сняли - бот снова видит позицию, цена сверена", r.ok && r.row.shop_only === false && r.row.checked === true
     && (B2.items || []).some((m) => m.item_code === ny), r.row);
   await call("office_cmenu_save", { ...row, active: false });
+};
+
+// 0083: опт. Заявки магазинов со страницы водителя /opt (action 'opt', код водителя или собственника) и из бэк-офиса,
+// лимит долга и решение собственника, отсечка заявок на завтра, оптовые цены (розница кассы Енешки минус скидка),
+// отгрузка расходной накладной со склада опта, долги - в журнале развоза, деньги водителя, план кухни, отчёт с маржой
+// по техкартам, ЭСФ, права ролей. Шаги водителя - кодом TANDEM_DRIVER_PIN; без него их делает код собственника,
+// а проверки, которые различают водителя и собственника, пропускаются.
+SECTIONS.opt = async (ctx) => {
+  const t = ctx.token;
+  const owner = process.env.TANDEM_OWNER_PIN || "";
+  const driver = process.env.TANDEM_DRIVER_PIN || "";
+  if (!owner) { console.log("  пропуск: нужен TANDEM_OWNER_PIN (страница опта открывается кодом)"); return; }
+  const near = (a, b, e = 0.01) => a != null && Math.abs(Number(a) - Number(b)) < e;
+  const uid = () => crypto.randomUUID();
+  const iso = (k) => new Date(Date.now() + 5 * 3600e3 + k * 86400e3).toISOString().slice(0, 10);
+  const today = iso(0), tomorrow = iso(1);
+  // point_id служебной точки: неверный код ложится в её счётчик, и уборка теста его снимает
+  const opt = (pin, op, data) => call("opt", { pin, op, data: data || {}, point_id: "zz_test" });
+  const dpin = driver || owner;
+  const mkUser = async (login, role) => {
+    await call("office_user_save", { token: t, login, name: "ZZ_TEST_" + login, role, pin: TP });
+    const l = await call("office_login", { login, pin: TP });
+    await call("office_change_pin", { token: l.token, pin: TP });
+    return l.token;
+  };
+
+  let r = await call("office_opt_home_get", { token: t });
+  check("опт: раздел открыт, настройки и права в ответе", r.ok && r.settings && /^\d\d:\d\d$/.test(r.settings.cutoff || "")
+    && Number(r.settings.discount) >= 0 && r.can && r.can.approve === true && r.can.settings === true, r);
+  const was = r.settings || {};
+  try {
+    // --- подготовка: склад опта с мукой, пельмени с техкартой (0,5 кг муки на пачку), вареники без техкарты ---
+    r = await call("office_store_save", { token: t, name: "ZZ_TEST_кухня опта" }); const S = r.id;
+    r = await call("office_counteragent_save", { token: t, name: "ZZ_TEST_поставщик опта", kind: "supplier" }); const SUP = r.id;
+    const mk = async (name, item_type, price) => (await call("office_item_save", { token: t, name, item_type, unit_id: item_type === "goods" ? "кг" : "шт",
+      for_sale: price != null, price })).code;
+    const muka = await mk("ZZ_TEST_оп мука", "goods");
+    const pel = await mk("ZZ_TEST_оп Пельмени 0,7 кг", "dish", 2000);
+    const vrn = await mk("ZZ_TEST_оп Вареники 1 кг", "dish", 1234);
+    r = await call("office_chart_save", { token: t, code: pel, date_from: "2020-01-01", output_amount: 1,
+      lines: [{ ingredient_code: muka, brutto: 0.5, netto: 0.5, output: 0.5 }] });
+    const chartOk = r.ok;
+    r = await call("office_doc_save", { token: t, doc_type: "invoice_in", doc_date: today, store_to: S, counteragent_id: SUP,
+      lines: [{ item_code: muka, qty: 100, price: 1000 }] });
+    r = await call("office_doc_post", { token: t, id: r.id });
+    check("опт: подготовка - склад, позиции, техкарта, приход муки", S && pel && vrn && chartOk && r.ok, r);
+    const sk = await mkUser("zz_test_opt_sk", "storekeeper");
+    const buh = await mkUser("zz_test_opt_buh", "accountant");
+    const tech = await mkUser("zz_test_opt_tech", "technologist");
+
+    // --- настройки ---
+    r = await call("office_opt_settings_save", { token: t, store_id: S, discount: 25, cutoff: "23:59", capacity_kg: 45, small_groups: ["Пельмени", "Вареники"] });
+    check("настройки: склад опта, скидка 25%, отсечка, мощность цеха", r.ok && r.settings.store_id === S && Number(r.settings.discount) === 25
+      && r.settings.cutoff === "23:59" && Number(r.settings.capacity_kg) === 45 && (r.settings.small_groups || []).includes("Вареники"), r);
+    // на живой базе в этот день могут быть настоящие заявки и оплаты: суммы дня ниже сверяются с тем, что было до теста
+    const plan0 = await call("office_opt_plan_get", { token: t, date: iso(2) });
+    const rep0 = await call("office_opt_report", { token: t, date_from: iso(-1), date_to: iso(3) });
+    const rg0 = ((rep0 && rep0.by_group) || []).find((x) => x.grp === "Пельмени") || { sum: 0, kg: 0 };
+    r = await call("office_opt_settings_save", { token: t, cutoff: "25:00" });
+    check("настройки: отсечка 25:00 - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_settings_save", { token: t, discount: 100 });
+    check("настройки: скидка 100% - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_settings_save", { token: sk, discount: 10 });
+    check("настройки: кладовщику нельзя - forbidden", r.ok === false && r.error === "forbidden", r);
+
+    // --- оптовый прайс ---
+    r = await call("office_opt_price_save", { token: t, item_code: pel, title: "ZZ_TEST_Пельмени, пачка 0,7 кг", grp: "Пельмени", pack_kg: 0.7, active: true });
+    check("прайс: розница 2000 - оптом 1500 (минус 25%), техкарта есть", r.ok && r.item && near(r.item.retail, 2000) && near(r.item.price, 1500)
+      && r.item.has_chart === true && near(r.item.pack_kg, 0.7) && r.item.grp === "Пельмени", r);
+    r = await call("office_opt_price_save", { token: t, item_code: vrn, title: "ZZ_TEST_Вареники, 1 кг", grp: "Вареники", pack_kg: 1, active: true });
+    check("прайс: 1234 минус 25% = 925,5 - округление до 10 ₸: 930; техкарты нет", r.ok && near(r.item.price, 930) && r.item.has_chart === false, r);
+    r = await call("office_opt_price_save", { token: t, item_code: muka, title: "ZZ_TEST_мука", grp: "Прочее", active: true });
+    check("прайс: без розничной и своей цены - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_prices_list", { token: t });
+    const both = (r.items || []).filter((x) => x.item_code === pel || x.item_code === vrn);
+    check("прайс: список - обе позиции и группы", r.ok && both.length === 2 && (r.groups || []).includes("Пельмени") && Number(r.discount) === 25, r.ok ? both : r);
+    r = await call("office_opt_price_save", { token: tech, item_code: pel, title: "x", grp: "Пельмени", active: true });
+    check("прайс: технологу править нельзя - forbidden", r.ok === false && r.error === "forbidden", r);
+
+    // --- покупатели ---
+    r = await call("office_opt_buyer_save", { token: t, name: "ZZ_TEST_Магазин опта", address: "ZZ_TEST_адрес", contact: "ZZ_TEST_контакт",
+      phone: "77000000777", bin: "000000000000", days: [1, 2, 3, 4, 5, 6, 7], debt_limit: 5000, esf: true });
+    const B = r.buyer || {};
+    check("покупатель: создан, долг 0, сегодня его день, заведены контрагент и строка развоза", r.ok && B.id && near(B.debt, 0) && B.today === true
+      && B.counteragent_id && B.realization_client_id && B.esf === true && near(B.debt_limit, 5000), r);
+    r = await call("office_opt_buyer_save", { token: t, name: "  zz_test_магазин опта " });
+    check("покупатель: то же имя ещё раз - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_buyer_save", { token: t, name: "ZZ_TEST_Магазин опта 2", days: [], discount: 30 });
+    const B2 = r.buyer || {};
+    check("покупатель: второй - своя скидка 30%, дней нет - сегодня не его день", r.ok && B2.id && B2.today === false && near(B2.discount, 30), r);
+    r = await call("realization", { pin: owner, op: "list" });
+    check("покупатель опта виден в развозе - долг общий", r.ok && (r.clients || []).some((c) => c.id === B.realization_client_id), r.ok ? (r.clients || []).length : r);
+    r = await call("office_opt_buyer_save", { token: buh, name: "ZZ_TEST_бухгалтер не заводит" });
+    check("покупатель: бухгалтеру нельзя - forbidden", r.ok === false && r.error === "forbidden", r);
+
+    // --- цены покупателя: своя скидка, акция, своя цена позиции ---
+    const price = (res, code) => ((res.items || []).find((x) => x.item_code === code) || {}).price;
+    r = await opt(dpin, "prices", { buyer_id: B2.id, date: tomorrow });
+    check("цены покупателя: своя скидка 30% - 2000 → 1400, 1234 → 860", r.ok && near(price(r, pel), 1400) && near(price(r, vrn), 860), r.ok ? r.items.length : r);
+    r = await call("office_opt_buyer_save", { token: t, id: B2.id, name: "ZZ_TEST_Магазин опта 2", days: [], discount: 30, promo_discount: 40, promo_until: today });
+    check("покупатель: акция 40% до сегодня сохранена", r.ok && near(r.buyer.promo_discount, 40) && r.buyer.promo_until === today, r);
+    r = await opt(dpin, "prices", { buyer_id: B2.id, date: today });
+    check("цены покупателя: сегодня акция 40% - 2000 → 1200", r.ok && near(price(r, pel), 1200), r.ok ? price(r, pel) : r);
+    r = await opt(dpin, "prices", { buyer_id: B2.id, date: tomorrow });
+    check("цены покупателя: завтра акции нет - своя скидка, 1400", r.ok && near(price(r, pel), 1400), r.ok ? price(r, pel) : r);
+    r = await call("office_opt_price_save", { token: t, item_code: vrn, title: "ZZ_TEST_Вареники, 1 кг", grp: "Вареники", pack_kg: 1, active: true, own_price: 900 });
+    check("прайс: своя оптовая цена 900", r.ok && near(r.item.price, 900) && near(r.item.own_price, 900), r);
+    r = await opt(dpin, "prices", { buyer_id: B2.id, date: today });
+    check("цены покупателя: своя цена позиции - 900 и при скидке, и при акции", r.ok && near(price(r, vrn), 900), r.ok ? price(r, vrn) : r);
+
+    // --- страница водителя: вход, заявка, повтор, лимит ---
+    r = await opt("ZZ-неверный-код", "home");
+    check("страница опта: неверный код - «Нет доступа»", r.ok === false && r.error === "Нет доступа", r);
+    r = await opt(dpin, "home");
+    const cash0 = r.cash || { collected: {}, handed: 0, to_hand: 0 };
+    const hb = (r.buyers || []).find((b) => b.id === B.id);
+    check("страница опта: вход, магазин сегодня в маршруте, заявки на завтра открыты", r.ok && r.who === (driver ? "водитель" : "собственник") && hb
+      && hb.today === true && r.tomorrow_open === true && r.default_date === tomorrow && r.cutoff === "23:59", r.ok ? { who: r.who, d: r.default_date, hb } : r);
+    const o1 = { uid: uid(), buyer_id: B.id, want_date: tomorrow, note: "ZZ_TEST_заявка", lines: [{ item_code: pel, qty: 2 }, { item_code: vrn, qty: 1 }] };
+    r = await opt(dpin, "order_save", o1);
+    const O1 = r.order || {};
+    check("заявка: 2 × 1500 + 900 = 3900, в лимите - новая", r.ok && O1.status === "new" && near(O1.total, 3900) && O1.want_date === tomorrow
+      && O1.plan_date === tomorrow && O1.moved === false && O1.lines.length === 2, r);
+    check("заявка: БИН/ИИН покупателя в ответе - для печати накладной", O1.buyer_bin === "000000000000", O1.buyer_bin);
+    r = await opt(dpin, "order_save", o1);
+    check("заявка: повтор с тем же uid - та же заявка, вторая не появилась", r.ok && r.order.id === O1.id, r);
+    r = await opt(dpin, "order_save", { uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: muka, qty: 1 }] });
+    check("заявка: позиции нет в оптовом прайсе - validation", r.ok === false && r.error === "validation", r);
+    r = await opt(dpin, "order_save", { uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: pel, qty: 0 }] });
+    check("заявка: количество 0 - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_order_save", { token: sk, uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: pel, qty: 4 }] });
+    const O2 = r.order || {};
+    check("заявка сверх лимита (долг 0 + 6000 > 5000) - ждёт решения, причина понятна", r.ok && O2.status === "hold" && /лимит/.test(O2.hold_reason || ""), r);
+    if (driver) {
+      r = await opt(driver, "order_save", { uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: pel, qty: 5 }] });
+      const O3 = r.order || {};
+      check("водитель: заявка сверх лимита - тоже ждёт решения", r.ok && O3.status === "hold", r);
+      r = await opt(driver, "approve", { id: O3.id, ok: true });
+      check("водитель: решение по долгу не принимает - forbidden", r.ok === false && r.error === "forbidden", r);
+      r = await opt(driver, "order_cancel", { id: O3.id, reason: "ZZ_TEST_отмена" });
+      check("водитель: отменил свою заявку", r.ok && r.order.status === "cancelled" && r.order.cancel_reason, r);
+      await call("office_opt_settings_save", { token: t, cutoff: "00:00" });
+      r = await opt(driver, "order_save", { uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: pel, qty: 1 }] });
+      check("водитель: после отсечки 00:00 заявку на завтра не принять", r.ok === false && r.error === "validation" && /00:00/.test(r.message || ""), r);
+      r = await opt(driver, "home");
+      check("после отсечки: завтра закрыто, по умолчанию - послезавтра", r.ok && r.tomorrow_open === false && r.default_date === iso(2), r.ok ? r.default_date : r);
+      await call("office_opt_settings_save", { token: t, cutoff: "23:59" });
+      r = await opt(driver, "order_save", { uid: uid(), buyer_id: B.id, want_date: iso(-1), lines: [{ item_code: pel, qty: 1 }] });
+      check("водитель: вчерашняя дата - validation", r.ok === false && r.error === "validation", r);
+      r = await opt(driver, "order_save", { uid: uid(), buyer_id: B.id, want_date: iso(31), lines: [{ item_code: pel, qty: 1 }] });
+      check("водитель: дальше 30 дней - validation", r.ok === false && r.error === "validation", r);
+    }
+    r = await opt(owner, "home");
+    check("собственник: заявка сверх лимита - в блоке «ждут решения»", r.ok && r.who === "собственник" && (r.holds || []).some((o) => o.id === O2.id), r.ok ? r.holds : r);
+    r = await call("office_opt_order_status", { token: sk, id: O2.id, to: "approved" });
+    check("кладовщик решение по долгу не принимает - forbidden", r.ok === false && r.error === "forbidden", r);
+    r = await opt(owner, "approve", { id: O2.id, ok: true, note: "ZZ_TEST_разрешаю" });
+    check("собственник разрешил - заявка новая, решение записано", r.ok && r.order.status === "new" && r.order.approved_by, r);
+
+    // --- статусы в бэк-офисе ---
+    r = await call("office_opt_order_status", { token: t, id: O1.id, to: "accepted" });
+    check("заявка принята", r.ok && r.order.status === "accepted", r);
+    r = await opt(dpin, "order_save", { ...o1, id: O1.id, uid: uid(), lines: [{ item_code: pel, qty: 9 }] });
+    check("водитель: принятую заявку не правит - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_order_status", { token: t, id: O1.id, to: "partial", lines: [{ item_code: pel, accepted_qty: 1 }] });
+    check("частично без заметки - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_order_status", { token: t, id: O1.id, to: "partial", note: "ZZ_TEST_пельменей одна пачка",
+      lines: [{ item_code: pel, accepted_qty: 1 }] });
+    check("частично: принято 1500 + 900 = 2400, заметка видна", r.ok && r.order.status === "partial" && near(r.order.accepted_total, 2400)
+      && /одна пачка/.test(r.order.status_note || ""), r);
+    r = await call("office_opt_order_status", { token: t, id: O2.id, to: "moved", plan_date: iso(2), note: "ZZ_TEST_перенос" });
+    check("перенос: везём послезавтра, заказывали на завтра - пометка переноса", r.ok && r.order.plan_date === iso(2) && r.order.want_date === tomorrow
+      && r.order.moved === true, r);
+    r = await call("office_opt_orders_list", { token: t, date_from: today, date_to: iso(3) });
+    check("список заявок: обе заявки и дни с суммами", r.ok && [O1.id, O2.id].every((id) => (r.orders || []).some((o) => o.id === id))
+      && (r.days || []).some((x) => x.date === iso(2) && x.count >= 1), r.ok ? r.days : r);
+
+    // --- отгрузка ---
+    r = await call("office_opt_ship", { token: buh, id: O1.id, lines: [{ item_code: pel, qty: 1 }, { item_code: vrn, qty: 1 }] });
+    check("отгрузка: бухгалтеру нельзя - forbidden", r.ok === false && r.error === "forbidden", r);
+    r = await call("office_opt_ship", { token: t, id: O1.id, lines: [{ item_code: pel, qty: 1 }, { item_code: vrn, qty: 1 }] });
+    let inv = r.invoice || {};
+    check("отгрузка: накладная РН на 2400 проведена, заявка отгружена", r.ok && /^РН-\d{4}-\d{6}$/.test(inv.number || "") && near(inv.total, 2400)
+      && r.order.status === "shipped" && near(r.order.shipped_total, 2400) && r.order.invoice_number === inv.number, r);
+    const o1Day = (r.order || {}).plan_date;
+    let d = (await call("office_doc_get", { token: t, id: inv.id })).doc;
+    check("отгрузка: со склада опта по техкарте - 0,5 кг муки на 500 ₸, вареники без техкарты - сами", d && d.status === "posted" && d.store_from === S
+      && d.consume.some((c) => c.item_code === muka && near(c.qty, 0.5) && near(c.sum, 500)) && d.consume.some((c) => c.item_code === vrn), d && d.consume);
+    r = await call("office_opt_ship", { token: t, id: O1.id, lines: [{ item_code: pel, qty: 1 }] });
+    check("отгрузка: второй раз - validation", r.ok === false && r.error === "validation", r);
+    // календарь и список дня показывают одну сумму: отгруженная заявка - по накладной, принятая - по принятому
+    r = await call("office_opt_orders_list", { token: t, date_from: o1Day, date_to: o1Day });
+    const dayRow = (r.days || []).find((x) => x.date === o1Day) || {};
+    const daySum = (r.orders || []).filter((o) => o.plan_date === o1Day && o.status !== "cancelled")
+      .reduce((s, o) => s + Number(o.status === "shipped" ? o.shipped_total : o.accepted_total), 0);
+    check("календарь: сумма дня как в списке дня - отгруженная заявка по накладной 2400, а не по заказу 3900",
+      r.ok && near(dayRow.total, daySum) && (r.orders || []).some((o) => o.id === O1.id && near(o.shipped_total, 2400)), { dayRow, daySum });
+    r = await call("office_doc_unpost", { token: t, id: inv.id });
+    check("накладную опта в «Складе» не отменить - только в разделе «Опт»", r.ok === false && r.error === "validation" && /Опт/.test(r.message || ""), r);
+    let bl = (await call("office_opt_buyers_list", { token: t })).buyers || [];
+    let bb = bl.find((b) => b.id === B.id) || {};
+    check("долг покупателя после отгрузки - 2400, висит 0 дней", near(bb.debt, 2400) && bb.debt_age_days === 0, bb);
+    // Экран развоза: строку «отвёз» отгрузки опта собственник не отменяет (иначе заявка «отгружена», а долга нет)
+    r = await call("realization", { pin: owner, op: "list", point_id: "zz_test" });
+    const shipRow = (r.recent || []).find((x) => x.client === B.name && Number(x.delivered) > 0 && !x.cancelled_at) || {};
+    r = await call("realization", { pin: owner, op: "cancel", point_id: "zz_test", data: { id: shipRow.id, reason: "ZZ_TEST" } });
+    bl = (await call("office_opt_buyers_list", { token: t })).buyers || [];
+    check("развоз: отгрузку опта собственник там не отменяет - отказ со ссылкой на «Опт», долг прежний",
+      shipRow.id && r.ok === false && /Опт/.test(r.error || "") && near((bl.find((b) => b.id === B.id) || {}).debt, 2400), { shipRow, r });
+
+    // --- оплата, долг, деньги водителя ---
+    r = await opt(dpin, "home");
+    const ho = (r.orders || []).find((o) => o.id === O1.id);
+    check("водитель: отгруженная без отметки об оплате - в списке", r.ok && ho && ho.status === "shipped" && ho.pay_status === null, ho || r);
+    const P1 = uid();
+    r = await opt(dpin, "pay", { uid: P1, buyer_id: B.id, order_id: O1.id, amount: 1000, method: "kaspi" });
+    check("оплата 1000 Kaspi - «оплачено частично», долг 1400", r.ok && r.order && r.order.pay_status === "part" && near(r.order.paid, 1000) && near(r.debt, 1400), r);
+    r = await opt(dpin, "pay", { uid: P1, buyer_id: B.id, order_id: O1.id, amount: 1000, method: "kaspi" });
+    check("оплата: повтор с тем же uid - не задваивается", r.ok && near(r.debt, 1400), r);
+    r = await opt(dpin, "debt", { order_id: O1.id });
+    check("остаток в долг: отметка есть, статус оплаты - частично", r.ok && r.order.pay_status === "part" && r.order.debt_marked === true, r);
+    r = await opt(dpin, "pay", { uid: uid(), buyer_id: B.id, amount: 400, method: "cash" });
+    check("оплата долга 400 наличными без заявки - долг 1000", r.ok && near(r.debt, 1000), r);
+    r = await opt(dpin, "home");
+    const ho2 = ((r.orders || []).find((o) => o.id === O1.id)) || {};
+    check("оплата долга без заявки гасит самую старую отгрузку: по заявке оплачено 1400, остаток 1000 - как долг магазина",
+      near(ho2.paid, 1400) && ho2.pay_status === "part", ho2);
+    r = await opt(dpin, "pay", { uid: uid(), buyer_id: B.id, amount: -5, method: "cash" });
+    check("оплата: минус - validation", r.ok === false && r.error === "validation", r);
+    r = await opt(dpin, "pay", { uid: uid(), buyer_id: B.id, amount: 5, method: "bitcoin" });
+    check("оплата: неизвестный способ - validation", r.ok === false && r.error === "validation", r);
+    const want = driver ? { cash: 400, kaspi: 1000 } : { cash: 0, kaspi: 0 };   // собрал водитель - только записи с его кода
+    r = await opt(dpin, "home");
+    check("деньги за сегодня: собрал водитель - наличные и Kaspi, сдать - наличные", r.ok && r.cash
+      && near(r.cash.collected.cash - (cash0.collected.cash || 0), want.cash) && near(r.cash.collected.kaspi - (cash0.collected.kaspi || 0), want.kaspi)
+      && near(r.cash.to_hand - (cash0.to_hand || 0), want.cash), { cash0, cash: r.cash || r });
+    r = await call("office_opt_cash_save", { token: t, uid: uid(), date: today, amount: 300, note: "ZZ_TEST_сдал" });
+    check("принял от водителя 300 - к сдаче на 300 меньше", r.ok && r.day && near(r.day.handed - (cash0.handed || 0), 300)
+      && near(r.day.to_hand - (cash0.to_hand || 0), want.cash - 300), r.day || r);
+    const H = ((r.day || {}).handovers || []).find((h) => h.note === "ZZ_TEST_сдал") || {};
+    const pay400 = ((r.day || {}).payments || []).find((p) => near(p.amount, 400) && p.buyer_name === "ZZ_TEST_Магазин опта") || {};
+    r = await call("office_opt_cash_list", { token: t, date_from: today, date_to: today });
+    check("деньги: список дней - сдано 300", r.ok && (r.days || []).some((x) => x.date === today && near(x.handed, 300)), r.ok ? r.days : r);
+    r = await call("office_opt_cash_cancel", { token: sk, id: H.id, reason: "ZZ_TEST" });
+    check("отменить сдачу денег кладовщику нельзя - forbidden", r.ok === false && r.error === "forbidden", r);
+    r = await call("office_opt_cash_cancel", { token: t, id: H.id, reason: "ZZ_TEST_ошибка" });
+    check("администратор отменил сдачу денег", r.ok && H.id, r);
+    r = await call("office_opt_pay_cancel", { token: t, id: pay400.id, reason: "ZZ_TEST_ошибка" });
+    bl = (await call("office_opt_buyers_list", { token: t })).buyers || [];
+    bb = bl.find((b) => b.id === B.id) || {};
+    check("отмена ошибочной оплаты 400 - долг снова 1400", r.ok && pay400.id && near(bb.debt, 1400), { r, debt: bb.debt });
+
+    // --- вторая отгрузка: кладовщик, полностью и раньше срока ---
+    r = await call("office_opt_ship", { token: sk, id: O2.id, lines: [{ item_code: pel, qty: 4 }] });
+    check("кладовщик отгрузил перенесённую заявку полностью - 6000", r.ok && r.order.status === "shipped" && near(r.order.shipped_total, 6000), r);
+
+    // --- план кухни, отчёт, ЭСФ ---
+    r = await call("office_opt_plan_get", { token: tech, date: iso(2) });
+    const kp = (r.items || []).find((x) => x.item_code === pel);
+    check("план кухни (технолог видит): послезавтра 4 пачки пельменей = 2,8 кг мелкой лепки, мощность 45", r.ok && kp && near(kp.qty, 4) && near(kp.kg, 2.8)
+      && near(r.small_kg - ((plan0 && plan0.small_kg) || 0), 2.8) && Number(r.capacity_kg) === 45 && (r.orders || []).some((o) => o.no === O2.id), r);
+    r = await call("office_opt_order_save", { token: tech, uid: uid(), buyer_id: B.id, want_date: tomorrow, lines: [{ item_code: pel, qty: 1 }] });
+    check("технолог заявки не заводит - forbidden", r.ok === false && r.error === "forbidden", r);
+    r = await call("office_opt_report", { token: t, date_from: iso(-1), date_to: iso(3) });
+    const rb = (r.by_buyer || []).find((x) => x.buyer_id === B.id) || {};
+    const ri = (r.by_item || []).find((x) => x.item_code === pel) || {};
+    const rv = (r.by_item || []).find((x) => x.item_code === vrn) || {};
+    const rg = (r.by_group || []).find((x) => x.grp === "Пельмени") || {};
+    // «не вовремя» - отгружено полностью, но позже заказанного дня; «не полностью» - отдельно (колонки не пересекаются)
+    check("отчёт: по магазину - заказано 3900 + 6000, отгружено 2400 + 6000, в срок 1, не полностью 1, не вовремя 0", r.ok && near(rb.ordered_sum, 9900)
+      && near(rb.shipped_sum, 8400) && rb.on_time === 1 && rb.partial === 1 && rb.late === 0, r.ok ? rb : r);
+    check("отчёт: пельмени - 5 пачек = 3,5 кг, выручка 7500, сырьё 2500, маржа 5000, наценка 200%", near(ri.shipped_qty, 5) && near(ri.kg, 3.5)
+      && near(ri.sum, 7500) && near(ri.cost, 2500) && near(ri.margin, 5000) && near(ri.markup_pct, 200) && ri.no_cost === false, ri);
+    check("отчёт: вареники без техкарты - «нет цены сырья»", rv.no_cost === true && near(rv.shipped_qty, 1), rv);
+    check("отчёт: группа «Пельмени» - выручка и кг", near((rg.sum || 0) - (rg0.sum || 0), 7500) && near((rg.kg || 0) - (rg0.kg || 0), 3.5), { rg0, rg });
+    r = await call("office_opt_esf_list", { token: buh, date_from: iso(-1), date_to: iso(3) });
+    check("ЭСФ: бухгалтер видит отгрузки покупателю с ЭСФ", r.ok && (r.rows || []).some((x) => x.order_id === O1.id && x.esf_done === false), r.ok ? r.rows : r);
+    r = await call("office_opt_esf_save", { token: buh, order_id: O1.id, done: true, esf_number: "ZZ_TEST_ЭСФ-1" });
+    check("ЭСФ: бухгалтер отметил выписку", r.ok, r);
+    r = await call("office_opt_unship", { token: t, id: O1.id, reason: "ZZ_TEST" });
+    check("отмена отгрузки с выписанной ЭСФ - validation", r.ok === false && r.error === "validation" && /ЭСФ/.test(r.message || ""), r);
+    await call("office_opt_esf_save", { token: buh, order_id: O1.id, done: false });
+
+    // --- отмена отгрузки и повтор ---
+    r = await call("office_opt_unship", { token: t, id: O1.id });
+    check("отмена отгрузки без причины - validation", r.ok === false && r.error === "validation", r);
+    r = await call("office_opt_unship", { token: t, id: O1.id, reason: "ZZ_TEST_не то повезли" });
+    check("отмена отгрузки: заявка снова «частично», накладной нет", r.ok && r.order.status === "partial" && !r.order.invoice_id, r);
+    r = await call("office_doc_get", { token: t, id: inv.id });
+    check("отмена отгрузки: накладная удалена", r.ok === false && r.error === "not_found", r);
+    bl = (await call("office_opt_buyers_list", { token: t })).buyers || [];
+    bb = bl.find((b) => b.id === B.id) || {};
+    check("отмена отгрузки: долг = 6000 − оплата 1000", near(bb.debt, 5000), bb);
+    r = await call("office_opt_ship", { token: t, id: O1.id, lines: [{ item_code: pel, qty: 1 }, { item_code: vrn, qty: 1 }] });
+    inv = r.invoice || {};
+    check("отгрузка после отмены - новая накладная, оплата по заявке снова в счёт", r.ok && r.order.status === "shipped" && near(r.order.paid, 1000)
+      && r.order.pay_status === "part", r);
+
+    // --- новый магазин с телефона ---
+    r = await opt(dpin, "buyer_add", { name: "ZZ_TEST_Новый магазин водителя", address: "ZZ_TEST", phone: "77000000778", days: [2, 4] });
+    check("водитель: новый магазин - сразу в списке, развоз заведён", r.ok && r.buyer && r.buyer.id && r.buyer.realization_client_id
+      && (r.buyer.days || []).join() === "2,4", r);
+    r = await opt(dpin, "buyer_add", { name: "zz_test_новый магазин водителя" });
+    check("водитель: тот же магазин второй раз - validation", r.ok === false && r.error === "validation", r);
+  } finally {
+    await call("office_opt_settings_save", { token: t, cutoff: was.cutoff || "16:00", discount: was.discount ?? 25, store_id: was.store_id || "",
+      capacity_kg: was.capacity_kg ?? 45, small_groups: was.small_groups || ["Пельмени", "Вареники"] });
+  }
 };
 
 // migrate и reimport требуют TANDEM_OWNER_PIN и в "all" входят только при его наличии;

@@ -1,10 +1,10 @@
 // Вкладки отчётов склада: продажи точек, оборотная ведомость, заявки и план выпечки, «готовым со
 // склада», расход для 1С, отчёты (прибыль, закупки, продажи по блюдам) и «Готовность». Журнал и форма
 // документа — stock.js.
-import { api, LONG_MS } from "./api.js?v=44";
-import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=44";
-import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=44";
-import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=44";
+import { api, LONG_MS } from "./api.js?v=45";
+import { el, fmt, toast, debounce, modal, confirmDlg, today, isoDate, errText } from "./ui.js?v=45";
+import { fmtDate, fmtMoney, csvSafe } from "./inputs.js?v=45";
+import { TYPES, perms, stores, active, opts, myIds, mine, seqs, nextSeq, tabOut, sel, hooks } from "./stock-common.js?v=45";
 const editDoc = (id) => hooks.editDoc(id);
 
 // ---------- общее для отчётов ----------
@@ -455,6 +455,14 @@ export async function loadOrders() {
   }
   if (!r.plan.length) t.append(el("tr", {}, el("td", { colspan: 8, class: "dim" }, "На этот день заявок нет")));
   out.append(el("div", { class: "card", style: "padding:0;overflow:auto" }, t));
+  // 0083: опт на этот день - что лепить по оптовым заявкам и загрузка цеха мелкой лепкой. Свой запрос и свой блок
+  // (раздел «Опт», js/office/opt.js): опт не загрузился - план выпечки работает как был, без ожидания.
+  if (perms().includes("opt:view") || /[?&]mock=1(&|$)/.test(location.search)) {
+    const optBox = el("div", { class: "opt-kitchen" }, el("div", { class: "dim", style: "margin-top:12px" }, "Опт на этот день: загружаю…"));
+    out.append(optBox);
+    import("./opt.js?v=45").then((m) => m.kitchenBlock(optBox, day))
+      .catch(() => optBox.replaceChildren(el("div", { class: "dim", style: "margin-top:12px" }, "Опт на этот день не загрузился - обновите страницу. План выпечки выше - без опта.")));
+  }
   if ((r.client_orders || []).length) {
     const late = r.client_orders.filter((o) => !o.in_act);
     const only = (r.clients || []).filter((c) => !r.plan.some((p) => p.item_code === c.item_code));
@@ -783,7 +791,7 @@ async function upload1c(input, btn) {
     let wb;
     try {
       const buf = await file.arrayBuffer();
-      const { loadXlsx } = await import("./stock.js?v=44");
+      const { loadXlsx } = await import("./stock.js?v=45");
       await loadXlsx();
       wb = window.XLSX.read(new Uint8Array(buf), { type: "array" });
     } catch (e) { toast("Файл не прочитан: " + (e && e.message || e), "bad"); return; }

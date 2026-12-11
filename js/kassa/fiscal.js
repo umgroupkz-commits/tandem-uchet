@@ -6,8 +6,8 @@
 // ответила - чек мог уйти в налоговую, правка закрыта, касса проверяет его повтором); mismatch - в налоговой этот
 // чек на другую сумму (только отмена и офис); у отменённого возврат check - касса сначала узнаёт у Webkassa, была
 // ли продажа, manual - возврат через офис.
-import { el, toast } from "../office/ui.js?v=44";
-import { receiptHtml, printHtml } from "./receipt.js?v=44";
+import { el, toast } from "../office/ui.js?v=45";
+import { receiptHtml, printHtml } from "./receipt.js?v=45";
 
 let C = null;   // {call(action, payload), point(), seller(), store, changed() - список «не пробиты» изменился, blocked() - код точки не принят}
 const pendKey = () => "tandem_fiscal_pending_" + C.point().id;

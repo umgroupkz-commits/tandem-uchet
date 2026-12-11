@@ -1,6 +1,6 @@
-import { api, session, setSession, can, BUILD } from "./api.js?v=44";
-import { el, toast, errText, modal } from "./ui.js?v=44";
-import { fmtDateTime } from "./inputs.js?v=44";
+import { api, session, setSession, can, BUILD } from "./api.js?v=45";
+import { el, toast, errText, modal } from "./ui.js?v=45";
+import { fmtDateTime } from "./inputs.js?v=45";
 
 // Замечания разбирают администратор и собственник (сервер 0044 проверяет роль, а не права раздела:
 // в role_permissions такого раздела нет).
@@ -14,6 +14,8 @@ const SECTIONS = [
   { id: "counteragents", title: "Контрагенты" },
   { id: "users", title: "Пользователи" },
   { id: "clients", title: "Заказы клиентов" },
+  // 0083: оптовые заявки магазинов (раздел opt). С ?mock=1 виден всем: экраны проверяют на выдуманных ответах (opt-mock.js).
+  { id: "opt", title: "Опт", allow: () => can("opt", "view") || /[?&]mock=1(&|$)/.test(location.search) },
   { id: "leads", title: "Заявки WhatsApp" },
   { id: "feedback", title: "Замечания", allow: fbReader },
 ];

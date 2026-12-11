@@ -2,11 +2,11 @@
 // список заказов с журналом, настройки окон готовности и доставки. Права — раздел clients.
 // 0081: во вкладке «Заказы» - календарь месяца, заказы выбранного дня (бота и записанные вручную) и «Что приготовить»
 // с разложенными сетами; печать - листом A4 (как на странице заказов магазина). Прежний список за период - кнопкой.
-import { api, can, session } from "./api.js?v=44";
-import { el, toast, errText, modal, today } from "./ui.js?v=44";
-import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=44";
-import { printHtml } from "../kassa/receipt.js?v=44";
-import * as U from "../kassa/orders-util.js?v=44";
+import { api, can, session } from "./api.js?v=45";
+import { el, toast, errText, modal, today } from "./ui.js?v=45";
+import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=45";
+import { printHtml } from "../kassa/receipt.js?v=45";
+import * as U from "../kassa/orders-util.js?v=45";
 
 const UNITS = ["кг", "шт", "сет"];
 const READY = { fresh: "печём под заказ", stock: "с витрины" };

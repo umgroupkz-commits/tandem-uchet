@@ -165,3 +165,28 @@ insert into tandem.client_order_moves (status_from, status_to, kinds, need, only
   ('paid', 'handed_to_courier', '{point}', 'courier', 'delivery', true),
   ('cooking', 'handed_to_courier', '{point}', 'courier', 'delivery', true)
 on conflict do nothing;
+-- Права, которые добавили миграции 0061 (заявки WhatsApp), 0071 (расходная накладная), 0072 (технолог-бухгалтер)
+-- и 0074 (пересорт): в этот файл их не дописали, и свежая база (стенд, новый сервер) отставала от рабочей (сверено 11.12.2026).
+insert into tandem.role_permissions (role, section, action) values
+  ('accountant', 'doc:invoice_out', 'edit'), ('accountant', 'doc:invoice_out', 'view'), ('accountant', 'doc:resort', 'edit'), ('accountant', 'doc:resort', 'view'),
+  ('admin', 'doc:invoice_out', 'edit'), ('admin', 'doc:invoice_out', 'view'), ('admin', 'doc:resort', 'edit'), ('admin', 'doc:resort', 'view'),
+  ('admin', 'leads', 'view'), ('owner', 'doc:invoice_out', 'edit'), ('owner', 'doc:invoice_out', 'view'), ('owner', 'doc:resort', 'edit'),
+  ('owner', 'doc:resort', 'view'), ('owner', 'leads', 'view'), ('smm', 'leads', 'view'), ('storekeeper', 'doc:invoice_out', 'edit'),
+  ('storekeeper', 'doc:invoice_out', 'view'), ('techbuh', 'charts', 'edit'), ('techbuh', 'charts', 'view'), ('techbuh', 'clients', 'edit'),
+  ('techbuh', 'clients', 'view'), ('techbuh', 'counteragents', 'edit'), ('techbuh', 'counteragents', 'view'), ('techbuh', 'doc:inventory', 'edit'),
+  ('techbuh', 'doc:inventory', 'view'), ('techbuh', 'doc:invoice_in', 'edit'), ('techbuh', 'doc:invoice_in', 'view'), ('techbuh', 'doc:invoice_out', 'edit'),
+  ('techbuh', 'doc:invoice_out', 'view'), ('techbuh', 'doc:production', 'edit'), ('techbuh', 'doc:production', 'view'), ('techbuh', 'doc:resort', 'edit'),
+  ('techbuh', 'doc:resort', 'view'), ('techbuh', 'doc:sale', 'edit'), ('techbuh', 'doc:sale', 'view'), ('techbuh', 'doc:transfer', 'edit'),
+  ('techbuh', 'doc:transfer', 'view'), ('techbuh', 'doc:writeoff', 'edit'), ('techbuh', 'doc:writeoff', 'view'), ('techbuh', 'nomenclature', 'edit'),
+  ('techbuh', 'nomenclature', 'view'), ('techbuh', 'stock', 'edit'), ('techbuh', 'stock', 'view'), ('techbuh', 'stores', 'view')
+on conflict do nothing;
+-- 0083: опт - права раздела «Опт» и настройки по умолчанию (склад опта пустой - берётся склад заявок кухни)
+insert into tandem.role_permissions (role, section, action) values
+  ('owner', 'opt', 'view'), ('owner', 'opt', 'edit'), ('admin', 'opt', 'view'), ('admin', 'opt', 'edit'),
+  ('storekeeper', 'opt', 'view'), ('storekeeper', 'opt', 'edit'), ('techbuh', 'opt', 'view'), ('techbuh', 'opt', 'edit'),
+  ('accountant', 'opt', 'view'), ('accountant', 'opt', 'edit'), ('technologist', 'opt', 'view')
+on conflict do nothing;
+insert into tandem.settings (key, value) values
+  ('opt_cutoff', '16:00'), ('opt_discount', '25'), ('opt_capacity_kg', '45'), ('opt_small_groups', 'Пельмени,Вареники'),
+  ('opt_retail_point', 'eneshka'), ('opt_store_id', '')
+on conflict (key) do nothing;

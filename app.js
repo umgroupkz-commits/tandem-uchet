@@ -1166,8 +1166,22 @@ function showDriver() {
   $('screen-login').hidden = true; $('screen-form').hidden = true;
   $('screen-dash').hidden = true; $('screen-driver').hidden = false;
   showFeedback(true);
+  optLink();
   $('rdate').value = today();
   loadRealization();
+}
+// Ссылка на страницу опта (opt.html, 0083): маршрут дня, заявки магазинов, оплаты по накладным. Ставится один раз,
+// под шапкой журнала развоза; вход там - тем же кодом водителя (код та страница помнит сама).
+function optLink() {
+  var scr = $('screen-driver');
+  if (!scr || $('optlink')) return;
+  var c = document.createElement('div'), a = document.createElement('a'), h = document.createElement('div');
+  c.className = 'card'; c.id = 'optlink';
+  a.className = 'kassalink'; a.href = 'opt.html'; a.textContent = 'Опт: заявки магазинов';
+  h.className = 'hint'; h.textContent = 'Маршрут дня, заявки магазинов и оплаты по накладным. Вход - тем же кодом водителя.';
+  c.appendChild(a); c.appendChild(h);
+  var head = scr.querySelector('header');
+  scr.insertBefore(c, head ? head.nextSibling : scr.firstChild);
 }
 function loadRealization() {
   api('realization', { op: 'list' }).then(function (r) {

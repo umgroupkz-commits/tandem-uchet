@@ -119,3 +119,29 @@ td button.link.cell{padding:0;font:inherit;text-align:left;text-decoration:under
 .ocal .today{box-shadow:inset 0 0 0 2px var(--accent2)}
 .ocal .sel{background:var(--accent);color:#fff;border-color:var(--accent)}
 .ocal .sel .cn,.ocal .sel .cs{color:#fff}
+/* ---------- опт (0083): раздел «Опт» и блок опта в плане кухни ---------- */
+.overlay .card.opt-wide{max-width:900px}
+.opt-holds{border-color:#E8C77A;background:#FFFBF0}
+.opt-holds h3{margin:0 0 4px;color:#8A6412;font-size:15px}
+.opt-hold{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-top:1px solid #F0E2BF}
+.opt-hold:first-of-type{border-top:none}
+.opt-hold .bad{font-size:13px}
+.opt-acts{white-space:nowrap}
+.opt-acts button+button{margin-left:4px}
+.opt-lines input{width:90px;text-align:right;padding:6px 8px}
+.opt-pick{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.opt-days{display:flex;gap:4px 16px;flex-wrap:wrap}
+.opt-days label.chk{display:flex;align-items:center;gap:4px;margin:0;font-weight:500;color:var(--ink)}
+.tools label.chk{margin:0;font-weight:500;color:var(--ink);white-space:nowrap}
+.tools label.chk input[type=checkbox]{min-width:0;flex:none}
+tr.opt-total td{font-weight:700;border-top:2px solid var(--line)}
+.opt-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-bottom:12px}
+.opt-kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.opt-kpi .k{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+.opt-kpi .v{font-size:20px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.opt-kpi .d{font-size:12.5px;color:var(--ink2)}
+.opt-bar{height:6px;background:#EEF2F8;border-radius:3px;min-width:80px;margin-top:4px}
+.opt-bar i{display:block;height:6px;background:var(--accent2);border-radius:3px}
+.opt-log summary{cursor:pointer;font-weight:600}
+.opt-cap{margin-top:8px;font-weight:600}
+@media print{.opt-kpis{grid-template-columns:repeat(3,1fr)}.opt-kpi{border-color:#999}.opt-bar i{background:#555}}
