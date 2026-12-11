@@ -156,11 +156,12 @@ Deno.test("вход: клиент дописал, пока бот отвечал
 for (const kind of ["image", "video", "voice", "document", "sticker", "что-то-новое"]) {
   Deno.test(`вход: вложение «${kind}» — фраза про файлы и передача продавцу, модель не зовётся`, async () => {
     const m = new ScriptModel([]);
-    const { inb, d } = make(m, api({ msgs: [msg("m1", "in", kind === "image" ? "вот такой торт" : null, "2026-10-17T05:00:00Z", "client", { type: kind, attachment: { kind } })] }));
+    const { inb, d, notified } = make(m, api({ msgs: [msg("m1", "in", kind === "image" ? "вот такой торт" : null, "2026-10-17T05:00:00Z", "client", { type: kind, attachment: { kind } })] }));
     await inb.handle(await signed(ev("e1"))); await inb.idle();
     assertEquals(m.requests.length, 0);
     assert(d.uzelF.sent[0].text.startsWith("Айгуль, файлы, голосовые и стикеры пока не разбираю, передаю продавцу"), d.uzelF.sent[0]?.text);
     assertEquals(d.uzelF.handoffs.length, 1);
+    assert(notified.length === 1 && notified[0].includes("Нужен продавец") && notified[0].includes("фото, голосовое или файл"), notified[0]);
   });
 }
 Deno.test("вход: сообщение без текста и без вложения — модель не зовётся", async () => {

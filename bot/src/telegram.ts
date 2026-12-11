@@ -60,7 +60,8 @@ type Team = { id: number; name: string }[];
 export class Cards {
   constructor(private d: { tg: Pick<Telegram, "call">; uchet: Pick<Uchet, "cardStatus">; store: Store; ownerId: number;
     smm?: Pick<SmmReports, "chat" | "setChat" | "text"> }) {}
-  private group() { return this.d.store.getState<number>("tg_group"); }
+  // Группа заказов (/here); не назначена - группа сводки СММ (/smm): владелец просил всё в одну группу (11.12.2026)
+  private async group() { return (await this.d.store.getState<number>("tg_group")) ?? (await this.d.store.getState<number>("smm_chat")); }
   private async who(id: number, first?: string): Promise<string | null> {
     if (id === this.d.ownerId) return first || "Владелец";
     const t = (await this.d.store.getState<Team>("team")) ?? [];

@@ -56,6 +56,19 @@ export function soonText(o: Order): string {
     : withName(o.client_name, `продавец скоро подтвердит заказ №${o.no}.`);
 }
 
+// Представление бота в начале разговора: текст из настроек учёта (client_bot_intro_ru / _kz), пусто - не представляется.
+// Казахский текст не задан - русский: лучше по-русски, чем без слов о том, что пишет не человек.
+export function introText(settings: Record<string, string>, lang: Lang): string {
+  const ru = (settings.client_bot_intro_ru ?? "").trim(), kz = (settings.client_bot_intro_kz ?? "").trim();
+  return lang === "kz" ? kz || ru : ru;
+}
+
+// Оповещение в Telegram-группу: разговор передан продавцу. Номер - чтобы продавец открыл чат одним нажатием.
+export function sellerNote(phone: string | null | undefined, name: string | null | undefined, reason: string): string {
+  const who = [name, phone ? `+${phone} · wa.me/${phone}` : "номер скрыт, ищите в «Узле»"].filter(Boolean).join(", ");
+  return `Нужен продавец: ${who}\nПричина: ${reason}\nОтветьте клиенту в WhatsApp.`;
+}
+
 export type HandoffKind = "complaint" | "files" | "human" | "failed";
 export function handoffText(lang: Lang, kind: HandoffKind, name: string | null = null): string {
   const ru = { complaint: "Простите, пожалуйста. Передаю продавцу, он ответит здесь же.",

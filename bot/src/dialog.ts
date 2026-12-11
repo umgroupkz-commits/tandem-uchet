@@ -5,7 +5,7 @@ import type { Store } from "./store.ts";
 import type { DialogState, Menu } from "./types.ts";
 import { faqText, menuText, nowText, rulesText } from "./menu.ts";
 import { runTool, type ToolCtx, TOOLS } from "./tools.ts";
-import { handoffText } from "./templates.ts";
+import { handoffText, introText, sellerNote } from "./templates.ts";
 
 export type Block = { type: string; [k: string]: unknown };
 export interface ModelClient { create(p: Record<string, unknown>): Promise<{ content: Block[]; stop_reason: string; usage?: Record<string, number> }> }
@@ -13,9 +13,12 @@ export interface Deps {
   uchet: Pick<Uchet, "menu" | "quote" | "create">;
   uzel: { send(d: string, t: string): Promise<{ ok: boolean; code?: string }>; handoff(d: string, r: string): Promise<boolean> };
   store: Store; model: ModelClient; modelName: string; now(): Date; uuid(): string;
+  /** Сообщение в группу продавцов (Telegram). Нет - никто не узнает о передаче, кроме «Узла». */
+  notify?(text: string): Promise<void>;
 }
 
-export const SYSTEM_RULES = `Ты — помощник «Енешки» (Темиртау): выпечка, татарские пироги, полуфабрикаты, сеты. Принимаешь заказы в WhatsApp.
+export const SYSTEM_RULES = `Ты — ИИ-помощник «Енешки» (Темиртау): выпечка, татарские пироги, полуфабрикаты, сеты. Принимаешь заказы в WhatsApp.
+Ты не человек и не выдаёшь себя за человека: спросят — скажи честно, что ты ИИ-помощник, и предложи позвать продавца. Заказ подтверждает менеджер, не ты.
 Отвечай на языке клиента (русский или казахский), коротко и тепло, на «вы», как продавец в маленькой семейной пекарне. Без смайликов-простыней.
 На вопросы о Енешке, составе, хранении и приготовлении отвечай по меню и разделу «Частые вопросы»; чего там нет — не придумывай, скажи, что уточнишь у продавца, и вызови handoff.
 Что можно предлагать — только позиции из меню ниже, по их кодам в квадратных скобках. Чего нет в меню — нет. Цены не называй сам, кроме цены из меню за единицу.
@@ -72,6 +75,15 @@ export async function handleTurn(deps: Deps, st: DialogState, clientText: string
   st.convo.push({ role: "system", content: update + `Сейчас ${nowText(deps.now())} (Темиртау). Клиент: ${st.name ?? "имя неизвестно"}. Корзина: ${JSON.stringify(st.cart)}. ` +
     `Получение: ${JSON.stringify(st.details)}. Этап: ${st.stage}${st.last_order_no ? `, последний заказ №${st.last_order_no}` : ""}.` });
   st.last_activity = deps.now().toISOString();
+  // В начале разговора бот представляется (текст из настроек). Перед первым же сообщением хода, кто бы его ни слал:
+  // ответ модели или итог из инструмента. Сбой хода — без представления: клиент получит только фразу передачи.
+  const intro = base === 0 ? introText(menu.settings, st.lang) : "";
+  let needIntro = !!intro;
+  const send = async (id: string, t: string) => {
+    if (needIntro) { needIntro = false; await deps.uzel.send(id, intro); }
+    return deps.uzel.send(id, t);
+  };
+  const tdeps: Deps = { ...deps, uzel: { send, handoff: (id, r) => deps.uzel.handoff(id, r) } };
   // ctx общий на ход: правка корзины, деталей или новый итог в этом же ходе снимают «клиент ответил после итога»
   const ctx: ToolCtx = { clientAfterSummary };
   let reply = "";
@@ -97,14 +109,14 @@ export async function handleTurn(deps: Deps, st: DialogState, clientText: string
     const results: Record<string, unknown>[] = [];
     let stop = false;
     for (const u of uses) {
-      const r = await runTool(deps, st, menu, String(u.name), (u.input ?? {}) as Record<string, unknown>, ctx);
+      const r = await runTool(tdeps, st, menu, String(u.name), (u.input ?? {}) as Record<string, unknown>, ctx);
       results.push({ type: "tool_result", tool_use_id: u.id, content: r.result });
       stop = stop || !!r.stop;
     }
     st.convo.push({ role: "user", content: results });
     if (stop) { reply = ""; break; }
   }
-  if (reply) await deps.uzel.send(st.dialog_id, reply);
+  if (reply) await send(st.dialog_id, reply);
   await deps.store.saveDialog(st);
   return st;
 }
@@ -127,5 +139,6 @@ async function callModel(deps: Deps, system: unknown[], messages: unknown[]) {
 async function giveUp(deps: Deps, st: DialogState) {
   await deps.uzel.send(st.dialog_id, handoffText(st.lang, "failed", st.name));
   await deps.uzel.handoff(st.dialog_id, "бот не справился");
+  await deps.notify?.(sellerNote(st.phone, st.name, "бот не справился с ответом")).catch(() => {});
   await deps.store.saveDialog(st);
 }

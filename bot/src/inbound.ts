@@ -5,7 +5,7 @@ import { verifyUzel } from "./uzel.ts";
 import { type Deps, handleTurn } from "./dialog.ts";
 import type { DialogState, Lang } from "./types.ts";
 import { detectLang, maskPhone, maskPhonesIn, phoneOf } from "./menu.ts";
-import { handoffText } from "./templates.ts";
+import { handoffText, sellerNote } from "./templates.ts";
 import type { Leads } from "./leads.ts";
 
 export interface InDeps extends Deps {
@@ -120,12 +120,14 @@ export class Inbound {
     if (!phone) {   // скрытый адрес WhatsApp без номера — заказ не оформить, ответит человек
       await this.d.uzel.send(id, handoffText(st.lang, "human", st.name));
       await this.d.uzel.handoff(id, "скрытый номер — нужен телефон");
+      await this.note(null, st.name, "скрытый номер WhatsApp, бот не может оформить заказ");
       await this.d.store.saveDialog(st);
       return;
     }
     if (clientNew.some(notText)) {
       await this.d.uzel.send(id, handoffText(st.lang, "files", st.name));
       await this.d.uzel.handoff(id, "файл, голосовое или стикер");
+      await this.note(phone, st.name, "клиент прислал фото, голосовое или файл");
       await this.d.store.saveDialog(st);
       return;
     }
@@ -133,12 +135,19 @@ export class Inbound {
     if (await this.d.paused()) {
       await this.d.uzel.send(id, handoffText(st.lang, "human", st.name));
       await this.d.uzel.handoff(id, "бот на паузе");
+      await this.note(phone, st.name, "бот на паузе (/pause)");
       await this.d.store.saveDialog(st);
       return;
     }
     const summaryAt = st.summary_sent_at ? Date.parse(st.summary_sent_at) : NaN;
     const afterSummary = !Number.isNaN(summaryAt) && clientNew.some((m) => at(m) > summaryAt);
     await handleTurn(this.d, st, texts.join("\n"), afterSummary);
+  }
+
+  // Оповещение продавцов не должно ронять ход: сбой Telegram - в журнал
+  private async note(phone: string | null, name: string | null, reason: string) {
+    try { await this.d.notify(sellerNote(phone, name, reason)); }
+    catch (e) { await this.d.store.journal("error", null, "оповещение: " + String(e)).catch(() => {}); }
   }
 
   // Сбой учёта обращений не должен мешать разговору: записать в журнал и идти дальше.

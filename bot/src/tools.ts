@@ -3,7 +3,7 @@
 import type { DialogState, Menu } from "./types.ts";
 import type { Deps } from "./dialog.ts";
 import { cartCheck, findItem, inHours } from "./menu.ts";
-import { handoffText, submittedText, summaryText } from "./templates.ts";
+import { handoffText, sellerNote, submittedText, summaryText } from "./templates.ts";
 
 const S = (v: string) => ({ type: ["string", "null"], description: v });
 export const TOOLS = [
@@ -82,7 +82,9 @@ export async function runTool(deps: Deps, st: DialogState, menu: Menu, name: str
   if (name === "handoff") {
     const kind = (["complaint", "human", "failed"].includes(String(input.kind)) ? input.kind : "human") as "complaint" | "human" | "failed";
     await deps.uzel.send(st.dialog_id, handoffText(st.lang, kind, st.name));
-    await deps.uzel.handoff(st.dialog_id, String(input.reason || "бот передал разговор"));
+    const reason = String(input.reason || "бот передал разговор");
+    await deps.uzel.handoff(st.dialog_id, reason);
+    await deps.notify?.(sellerNote(st.phone, st.name, (kind === "complaint" ? "жалоба: " : "") + reason)).catch(() => {});
     return { result: JSON.stringify({ ok: true }), stop: true };
   }
   return { result: JSON.stringify({ error: "нет такого инструмента" }) };
