@@ -2,8 +2,8 @@
 // (Енешка в декабре 2026 работает по дневному отчёту). Записать заказ по телефону или в магазине, календарь месяца,
 // заказы дня, «Что приготовить», статусы до выдачи. Вход - как у заявки на кухню: точка, её код и имя того, кто
 // работает (оно попадает в заказ - «кто принял»). Список, календарь и форма - модуль кассы js/kassa/orders.js.
-import { el } from "../office/ui.js?v=43";
-import { mountOrders, stopOrders } from "../kassa/orders.js?v=43";
+import { el } from "../office/ui.js?v=44";
+import { mountOrders, stopOrders } from "../kassa/orders.js?v=44";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же адресе.
 const API = window.TANDEM_API_URL || (/\.github\.io$/.test(location.hostname) ? "https://qeehxcnnuzuwskznhdyg.supabase.co/functions/v1/uchet" : location.origin + "/");

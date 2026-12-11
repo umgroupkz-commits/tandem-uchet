@@ -3314,6 +3314,50 @@ SECTIONS.predzakazy = async (ctx) => {
   check("кухня: самса 10 + 4 × 10 = 50, сет без техкарты строкой", near(it(pr, samsa).qty, 50) && it(pr, set2).no_chart === true, { s: it(pr, samsa), s2: it(pr, set2) });
 };
 
+// «Только магазин» (0082): позицию меню заказов видит и записывает точка выдачи заказов, а бот - нет: ни в меню, ни в
+// расчёте, ни в заказе. Так идут новогодние сеты: их принимает продавец, бот зовёт продавца (решение Андрея 11.12.2026).
+SECTIONS.tolko_magazin = async (ctx) => {
+  if (!(await botKeyOk("tolko_magazin"))) return;
+  const t = ctx.token;
+  const pin = process.env.TANDEM_OWNER_PIN || "";
+  if (!pin) { console.log("  пропуск: нужен TANDEM_OWNER_PIN (действия точки - кодом)"); return; }
+  const near = (a, b, e = 0.001) => Math.abs(Number(a) - Number(b)) < e;
+  const uid = () => crypto.randomUUID();
+  const iso = (k) => new Date(Date.now() + 5 * 3600e3 + k * 86400e3).toISOString().slice(0, 10);
+  let r = await call("office_item_save", { token: t, name: "ZZ_TEST_новогодний сет магазина", item_type: "dish", unit_id: "шт", for_sale: true, price: 100 });
+  const ny = r.code;
+  const row = { token: t, item_code: ny, title_ru: "ZZ_TEST_Новогодний сет", unit_label: "сет", price: 30000, min_qty: 1, step: 1, ready_kind: "fresh", section: "ZZ_TEST" };
+  r = await call("office_cmenu_save", { ...row, shop_only: true });
+  check("только магазин: строка меню сохранена с отметкой", r.ok && r.row && r.row.shop_only === true, r);
+  await call("office_cmenu_check", { token: t, item_code: ny, price: 30000 });
+  r = await call("office_cmenu_save", row);
+  check("только магазин: правка без поля отметки (старый экран) её не снимает", r.ok && r.row.shop_only === true && r.row.checked === true, r.row);
+  const B = await call("bot_menu", {});
+  const bi = B.items || [];
+  check("только магазин: в меню бота позиции нет, поля отметки у бота нет", B.ok && !bi.some((m) => m.item_code === ny) && !bi.some((m) => "shop_only" in m), bi.length);
+  const st = B.settings || {};
+  const from = st.client_hours_from || "09:00";
+  const ready = String(Number(from.slice(0, 2)) + 1).padStart(2, "0") + from.slice(2);
+  const base = { kind: "pickup", point_id: "zz_test", for_date: iso(3), ready_by: ready, client_phone: "77000000555",
+    client_name: "ZZ_TEST_Клиент магазина", lines: [{ item_code: ny, qty: 1 }] };
+  r = await call("bot_order_quote", base);
+  check("только магазин: расчёт бота - позиции нет в меню", r.ok === false && r.error === "validation" && /меню/.test(r.message), r);
+  r = await call("bot_order_quote", { ...base, shop: true });
+  check("только магазин: бот не обходит отметку полем shop", r.ok === false && r.error === "validation" && /меню/.test(r.message), r);
+  r = await call("bot_order_create", { ...base, uid: uid(), shop: true });
+  check("только магазин: заказ бота с такой позицией - отказ", r.ok === false && r.error === "validation" && /меню/.test(r.message), r);
+  r = await call("cmenu_point_list", { pin, point_id: "zz_test" });
+  const pr = (r.rows || []).find((m) => m.item_code === ny);
+  check("только магазин: в меню точки выдачи позиция есть, с отметкой", r.ok && pr && pr.shop_only === true, r.ok ? (r.rows || []).length : r);
+  r = await call("corder_new", { pin, point_id: "zz_test", seller: "ZZ_TEST_продавец", ...base, prepay: "wait", uid: uid() });
+  check("только магазин: продавец записывает заказ на неё", r.ok && r.order && r.order.channel === "manual" && near(r.order.total, 30000), r);
+  r = await call("office_cmenu_save", { ...row, shop_only: false });
+  const B2 = await call("bot_menu", {});
+  check("только магазин: отметку сняли - бот снова видит позицию, цена сверена", r.ok && r.row.shop_only === false && r.row.checked === true
+    && (B2.items || []).some((m) => m.item_code === ny), r.row);
+  await call("office_cmenu_save", { ...row, active: false });
+};
+
 // migrate и reimport требуют TANDEM_OWNER_PIN и в "all" входят только при его наличии;
 // любой раздел кроме auth/migrate сначала прогоняет auth — ему нужен токен.
 const NEEDS_OWNER = ["migrate", "reimport", "gate"];

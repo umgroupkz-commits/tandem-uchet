@@ -1,10 +1,10 @@
-import { api, can } from "./api.js?v=43";
-import { el, fmt, toast, debounce, modal, confirmDlg, errText, saveFailed } from "./ui.js?v=43";
-import { loadXlsx } from "./stock.js?v=43";
-import { numInput, parseNum, numStr, fmtDate, fmtMoney } from "./inputs.js?v=43";
+import { api, can } from "./api.js?v=44";
+import { el, fmt, toast, debounce, modal, confirmDlg, errText, saveFailed } from "./ui.js?v=44";
+import { loadXlsx } from "./stock.js?v=44";
+import { numInput, parseNum, numStr, fmtDate, fmtMoney } from "./inputs.js?v=44";
 // hooks.editDoc ставит stock.js при загрузке (он уже импортирован выше ради loadXlsx): ссылка на приход
 // из карточки открывает тот же документ, что и журнал склада.
-import { hooks, stores, setStores } from "./stock-common.js?v=43";
+import { hooks, stores, setStores } from "./stock-common.js?v=44";
 
 const TYPES = { goods: "товар", dish: "блюдо", prepared: "полуфабрикат", service: "услуга" };
 let groups = [], state = { q: "", group_id: "", item_type: "", active: "true", page: 1 };

@@ -6,9 +6,9 @@
 // ctx: call(action, payload) - запрос от имени точки (обрыв связи - исключение); seller() - кто работает; onCount(n) -
 // число новых заказов; onCheck(uid, to) - касса пробивает чек выданного заказа; noIssue - на странице заказов у точки
 // с кассой «Выдан» и «Доставлен» не показываются (чек - на кассе); page - 'zakazy' для страницы заказов; pointName().
-import { el, fmt, toast, uid as newUid } from "../office/ui.js?v=43";
-import { printHtml } from "./receipt.js?v=43";
-import * as U from "./orders-util.js?v=43";
+import { el, fmt, toast, uid as newUid } from "../office/ui.js?v=44";
+import { printHtml } from "./receipt.js?v=44";
+import * as U from "./orders-util.js?v=44";
 
 const POLL = 20000;
 const PAY = { cash: "Наличные", kaspi_qr: "Kaspi", card: "Народный" };   // 0075: по банкам, как на кассе

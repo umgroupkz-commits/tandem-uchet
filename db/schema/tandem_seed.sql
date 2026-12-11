@@ -155,3 +155,13 @@ insert into tandem.client_order_moves (status_from, status_to, kinds, need, only
   ('awaiting_pickup', 'not_collected', '{point,telegram}', 'reason', 'pickup'),
   ('awaiting_pickup', 'cancelled', '{point,telegram}', 'reason', 'pickup')
 on conflict do nothing;
+-- 0081: выдача в одно касание - только у заказа, записанного вручную
+insert into tandem.client_order_moves (status_from, status_to, kinds, need, only_kind, only_manual) values
+  ('confirmed', 'issued', '{point}', 'pay', 'pickup', true),
+  ('paid', 'issued', '{point}', 'pay', 'pickup', true),
+  ('cooking', 'issued', '{point}', 'pay', 'pickup', true),
+  ('assembled', 'issued', '{point}', 'pay', 'pickup', true),
+  ('confirmed', 'handed_to_courier', '{point}', 'courier', 'delivery', true),
+  ('paid', 'handed_to_courier', '{point}', 'courier', 'delivery', true),
+  ('cooking', 'handed_to_courier', '{point}', 'courier', 'delivery', true)
+on conflict do nothing;

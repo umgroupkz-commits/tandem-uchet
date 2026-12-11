@@ -2,11 +2,11 @@
 // список заказов с журналом, настройки окон готовности и доставки. Права — раздел clients.
 // 0081: во вкладке «Заказы» - календарь месяца, заказы выбранного дня (бота и записанные вручную) и «Что приготовить»
 // с разложенными сетами; печать - листом A4 (как на странице заказов магазина). Прежний список за период - кнопкой.
-import { api, can, session } from "./api.js?v=43";
-import { el, toast, errText, modal, today } from "./ui.js?v=43";
-import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=43";
-import { printHtml } from "../kassa/receipt.js?v=43";
-import * as U from "../kassa/orders-util.js?v=43";
+import { api, can, session } from "./api.js?v=44";
+import { el, toast, errText, modal, today } from "./ui.js?v=44";
+import { itemPicker, fmtDate, fmtMoney } from "./inputs.js?v=44";
+import { printHtml } from "../kassa/receipt.js?v=44";
+import * as U from "../kassa/orders-util.js?v=44";
 
 const UNITS = ["кг", "шт", "сет"];
 const READY = { fresh: "печём под заказ", stock: "с витрины" };
@@ -76,7 +76,9 @@ function drawMenu(rows) {
   for (const x of rows) {
     const diff = x.kassa_price != null && Number(x.kassa_price) !== Number(x.price);
     t.append(el("tr", { class: x.active ? "" : "dim" },
-      el("td", {}, x.section), el("td", {}, x.title_ru, x.title_kz ? el("div", { class: "dim" }, x.title_kz) : null),
+      el("td", {}, x.section), el("td", {}, x.title_ru, x.title_kz ? el("div", { class: "dim" }, x.title_kz) : null,
+        // 0082: «только магазин» - заказ записывает продавец, бот позицию не видит
+        x.shop_only ? el("div", {}, el("span", { class: "tag", title: "Бот эту позицию не предлагает и не принимает - заказ записывает продавец" }, "только магазин")) : null),
       el("td", {}, x.unit_label), el("td", { class: "num" }, fmtMoney(x.price)),
       el("td", { class: "num" + (diff ? " bad" : ""), title: diff ? "Цена кассы отличается" : "" }, x.kassa_price == null ? "—" : fmtMoney(x.kassa_price)),
       el("td", {}, READY[x.ready_kind]),
@@ -130,14 +132,16 @@ function editRow(x) {
     el("label", {}, "Готовность", sel("ready_kind", Object.entries(READY), (x && x.ready_kind) || "stock")),
     el("label", {}, "Порядок", inp("sort_order", (x && x.sort_order) || 0, { inputmode: "numeric" })),
     el("label", {}, (f.active = el("input", { type: "checkbox", checked: x ? x.active : true })), " в меню"),
+    el("label", {}, (f.shop_only = el("input", { type: "checkbox", checked: !!(x && x.shop_only) })),
+      " только магазин: бот не предлагает и не принимает, заказ записывает продавец"),
     err,
     el("div", { class: "actions" }, el("button", { class: "ghost", onclick: () => m.cancel() }, "Отмена"),
       el("button", { onclick: async (e) => {
         const code = x ? x.item_code : picked && picked.code;
         if (!code) { err.textContent = "Выберите позицию учёта из списка"; return; }
         err.textContent = "";
-        const payload = { item_code: code, active: f.active.checked };
-        for (const k of Object.keys(f)) if (k !== "active") payload[k] = String(f[k].value).replace(",", ".").trim();
+        const payload = { item_code: code, active: f.active.checked, shop_only: f.shop_only.checked };
+        for (const k of Object.keys(f)) if (k !== "active" && k !== "shop_only") payload[k] = String(f[k].value).replace(",", ".").trim();
         e.target.disabled = true;
         const r = await api("cmenu_save", payload);
         e.target.disabled = false;

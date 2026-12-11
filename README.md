@@ -728,7 +728,12 @@ fiscal-e2e 16, ui-smoke 47, уроки 51 из 51 - без провалов.
   раскладывается по действующей техкарте (сетов × нетто / выход), упаковка (товар без техкарты, не в продаже) не
   показывается, сет без техкарты остаётся строкой с пометкой. Функции `corder_prep`, `corder_month`, `corder_day`,
   `corder_new`; действия точки `corder_new`, `corder_month`, `corder_day`, бэк-офиса `corder_cal_get`, `corder_day_get`.
-- **Проверка:** `node tools/office-smoke.mjs predzakazy` (51 проверка), экранные функции - `node tools/predzakazy-unit.mjs`.
+- **«Только магазин» (миграция 0082, сборка 44).** Отметка строки меню заказов (`order_menu.shop_only`, бэк-офис →
+  «Меню заказов» → «править»): позицию видит и записывает точка выдачи заказов, а бот - нет: её нет в `cmenu_bot`, расчёт
+  и заказ бота отвечают «позиции нет в меню заказов» (бот зовёт продавца). Так идут новогодние сеты - решение Андрея
+  11.12.2026, загрузка `db/loads/2026-12-11-eneshka-novogodniy-set-tolko-magazin.sql`. Запрос без поля отметки её не трогает.
+- **Проверка:** `node tools/office-smoke.mjs predzakazy` (51 проверка) и `tolko_magazin` (9), экранные функции -
+  `node tools/predzakazy-unit.mjs`.
 - **Документы:** `docs/superpowers/specs/2026-12-11-predzakazy-design.md`, `docs/superpowers/plans/2026-12-11-predzakazy.md`.
 
 ## Заявки WhatsApp (Енешка, миграция 0061, сборка 28)
