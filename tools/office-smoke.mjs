@@ -3167,6 +3167,153 @@ SECTIONS.resort = async (ctx) => {
   if (r.ok) await call("office_doc_delete", { token: t, id: r.id });
 };
 
+// 0081: предзаказы - заказ записывает точка (магазин) вручную, в ту же таблицу, что заказы бота; календарь месяца,
+// заказы дня и «Что приготовить» с сетами, разложенными по техкарте; выдача ручного заказа в одно касание; правка
+// ручного заказа с предоплатой; бэк-офис и план кухни. Точка zz_test - в режиме «по позициям», как Енешка в декабре.
+SECTIONS.predzakazy = async (ctx) => {
+  if (!(await botKeyOk("predzakazy"))) return;
+  const t = ctx.token;
+  const pin = process.env.TANDEM_OWNER_PIN || "";
+  if (!pin) { console.log("  пропуск: нужен TANDEM_OWNER_PIN (действия точки - кодом)"); return; }
+  const near = (a, b, e = 0.001) => Math.abs(Number(a) - Number(b)) < e;
+  const uid = () => crypto.randomUUID();
+  const iso = (k) => new Date(Date.now() + 5 * 3600e3 + k * 86400e3).toISOString().slice(0, 10);
+  const item = async (name, type, unit, sale) => (await call("office_item_save", { token: t, name, item_type: type, unit_id: unit, for_sale: sale, price: sale ? 100 : null })).code;
+  const muka = await item("ZZ_TEST_мука предзаказов", "goods", "кг", false);
+  const pie = await item("ZZ_TEST_пирог предзаказов", "dish", "кг", true);
+  const samsa = await item("ZZ_TEST_самса предзаказов", "dish", "шт", true);
+  const box = await item("ZZ_TEST_коробка предзаказов", "goods", "шт", false);
+  const set = await item("ZZ_TEST_сет предзаказов", "dish", "шт", true);
+  const set2 = await item("ZZ_TEST_сет без техкарты", "dish", "шт", true);
+  let r = await call("office_chart_save", { token: t, code: pie, date_from: "2020-01-01", output_amount: 1, lines: [{ ingredient_code: muka, brutto: 0.5, netto: 0.5, output: 0.5 }] });
+  r = await call("office_chart_save", { token: t, code: samsa, date_from: "2020-01-01", output_amount: 1, lines: [{ ingredient_code: muka, brutto: 0.05, netto: 0.05, output: 0.05 }] });
+  // сет: выход 2 сета - в одном сете 1,5 кг пирога, 10 самсы и коробка (упаковку в «Что приготовить» не показываем)
+  r = await call("office_chart_save", { token: t, code: set, date_from: "2020-01-01", output_amount: 2, lines: [
+    { ingredient_code: pie, brutto: 3, netto: 3, output: 3 }, { ingredient_code: samsa, brutto: 20, netto: 20, output: 20 },
+    { ingredient_code: box, brutto: 2, netto: 2, output: 2 }] });
+  check("предзаказы: техкарта сета сохранена", r.ok, r);
+  const menu = async (code, title, unit, price, min, step, kind) => {
+    await call("office_cmenu_save", { token: t, item_code: code, title_ru: title, unit_label: unit, price, min_qty: min, step, ready_kind: kind });
+    await call("office_cmenu_check", { token: t, item_code: code, price });
+  };
+  await menu(pie, "ZZ_TEST_Пирог", "кг", 4500, 1, 0.5, "fresh");
+  await menu(samsa, "ZZ_TEST_Самса", "шт", 300, 1, 1, "stock");
+  await menu(set, "ZZ_TEST_Сет", "сет", 20000, 1, 1, "fresh");
+  await menu(set2, "ZZ_TEST_Сет без техкарты", "сет", 15000, 1, 1, "stock");
+  const S = (await call("bot_menu", {})).settings || {};
+  const hh = (s, add) => { const [h, m] = String(s).split(":").map(Number); const x = h * 60 + m + add; return String(Math.floor(x / 60)).padStart(2, "0") + ":" + String(x % 60).padStart(2, "0"); };
+  const READY = hh(S.client_hours_from || "09:00", 60);
+  const d = iso(4), month = d.slice(0, 7);
+  const nn = () => String(10 + Math.floor(Math.random() * 90));
+  const n1 = nn(), n2 = nn(), n3 = nn();
+  const P = (action, p) => call(action, { pin, point_id: "zz_test", seller: "ZZ_TEST_Наталья", ...p });
+  const base = { kind: "pickup", for_date: d, ready_by: READY, client_name: "ZZ_TEST_Клиентка", client_phone: "8 (701) 000-00-" + n1, prepay: "none",
+    comment: "ZZ_TEST предоплата 5000 Kaspi", lines: [{ item_code: set, qty: 2 }, { item_code: pie, qty: 1.5 }] };
+
+  r = await P("corder_new", { ...base, uid: uid(), client_name: " " });
+  check("предзаказ: без имени клиента - отказ", r.ok === false && r.error === "validation" && /имя/i.test(r.message), r);
+  r = await P("corder_new", { ...base, uid: uid(), client_phone: "12-34" });
+  check("предзаказ: телефон короче 10 цифр - отказ", r.ok === false && r.error === "validation" && /Телефон/.test(r.message), r);
+  r = await P("corder_new", { ...base, uid: uid(), lines: [{ item_code: muka, qty: 1 }] });
+  check("предзаказ: позиция не из меню заказов - отказ", r.ok === false && r.error === "validation" && /меню/.test(r.message), r);
+  r = await P("corder_new", { ...base, uid: uid(), for_date: iso(400) });
+  check("предзаказ: дата дальше предела - отказ", r.ok === false && r.error === "validation", r);
+  r = await P("corder_new", { ...base, uid: uid(), prepay: "half" });
+  check("предзаказ: неизвестная предоплата - отказ", r.ok === false && r.error === "validation", r);
+  r = await call("corder_new", { pin, point_id: "zz_test", ...base, uid: uid() });
+  check("предзаказ: без имени того, кто принял, - отказ", r.ok === false && r.error === "validation" && /имя/i.test(r.message), r);
+  r = await call("corder_new", { pin, point_id: "aktau", seller: "ZZ_TEST_чужой", ...base, uid: uid() });
+  check("предзаказ: точка, которая не выдаёт заказы, - отказ", r.ok === false && r.error === "forbidden", r);
+
+  const u1 = uid();
+  r = await P("corder_new", { ...base, uid: u1 });
+  const o1 = r.order || {};
+  check("предзаказ: записан - ручной, подтверждён, сумма по меню 2×20000 + 1,5×4500",
+    r.ok && o1.channel === "manual" && o1.status === "confirmed" && near(o1.total, 46750) && o1.no >= 1 && !o1.uzel_dialog_id
+      && o1.confirmed_by === "ZZ_TEST_Наталья" && o1.comment === base.comment && o1.prepay_required === false, r);
+  check("предзаказ: телефон 8 (701) … приведён к 7701…", o1.client_phone === "770100000" + n1, o1.client_phone);
+  r = await P("corder_new", { ...base, uid: u1, client_name: "ZZ_TEST_другое" });
+  check("предзаказ: повтор с тем же uid - тот же заказ, второго нет", r.ok && r.repeat === true && r.order.id === o1.id && r.order.client_name === "ZZ_TEST_Клиентка", r);
+  r = await call("office_corder_get", { token: t, id: o1.id });
+  check("предзаказ: в журнале - запись заказа точкой с именем, без прежнего статуса",
+    r.ok && r.events.length === 1 && r.events[0].status_from === null && r.events[0].status_to === "confirmed"
+      && r.events[0].by_kind === "point" && r.events[0].by_name === "ZZ_TEST_Наталья", r.events);
+  r = await P("corder_new", { ...base, uid: uid(), prepay: "wait", client_phone: "701 000 00 " + n2, lines: [{ item_code: samsa, qty: 10 }, { item_code: set2, qty: 1 }] });
+  const o2 = r.order || {};
+  check("предзаказ: «ждёт предоплаты», телефон из 10 цифр получил 7", r.ok && o2.status === "awaiting_prepay" && o2.prepay_required === true
+    && o2.client_phone === "770100000" + n2 && near(o2.total, 18000), r);
+  r = await P("corder_new", { ...base, uid: uid(), prepay: "paid", kind: "delivery", address: "ZZ_TEST ул. Абая 1", lines: [{ item_code: set, qty: 1 }] });
+  const o3 = r.order || {};
+  check("предзаказ: доставка с полученной предоплатой - «оплачен»", r.ok && o3.status === "paid" && o3.kind === "delivery" && o3.prepay_required === true, r);
+  r = await P("corder_new", { ...base, uid: uid(), lines: [{ item_code: pie, qty: 1 }] });
+  const o4 = r.order || {};
+  r = await P("corder_status", { id: o4.id, to: "cancelled", reason: "ZZ_TEST передумали" });
+  check("предзаказ: отмена ручного заказа с причиной", r.ok && r.order.status === "cancelled", r);
+
+  r = await P("corder_month", { month });
+  const day = (r.days || []).find((x) => x.date === d) || {};
+  check("календарь: на день 3 заказа без отменённого, сумма 84 750, один ждёт предоплаты",
+    r.ok && r.month === month && day.n === 3 && near(day.sum, 84750) && day.wait === 1 && day.new === 0, r);
+  r = await P("corder_day", { date: d });
+  const ids = (r.orders || []).map((o) => o.id);
+  check("день: все 4 заказа, отменённый - последним", r.ok && ids.length === 4 && ids[3] === o4.id && ids.includes(o1.id), ids);
+  const it = (x, c) => ((x && x.items) || []).find((y) => y.item_code === c) || {};
+  let pr = r.prep || {};
+  check("что приготовить: пирог 1,5 кг + 3 сета × 1,5 = 6 кг, из них в сетах 4,5", near(it(pr, pie).qty, 6) && near(it(pr, pie).in_sets, 4.5) && it(pr, pie).unit === "кг", it(pr, pie));
+  check("что приготовить: самса 10 + 3 сета × 10 = 40 шт, в сетах 30", near(it(pr, samsa).qty, 40) && near(it(pr, samsa).in_sets, 30), it(pr, samsa));
+  check("что приготовить: упаковки сета нет, сет без техкарты - строкой с пометкой",
+    !it(pr, box).item_code && it(pr, set2).no_chart === true && near(it(pr, set2).qty, 1) && !it(pr, set).item_code, pr.items);
+  check("что приготовить: сеты дня - 3 с техкартой и 1 без", (pr.sets || []).some((x) => x.item_code === set && near(x.qty, 3) && x.has_chart)
+    && (pr.sets || []).some((x) => x.item_code === set2 && near(x.qty, 1) && !x.has_chart), pr.sets);
+  r = await call("corder_month", { pin, point_id: "aktau", seller: "ZZ_TEST_чужой", month });
+  check("календарь: у точки без выдачи заказов - отказ", r.ok === false && r.error === "forbidden", r);
+
+  // правка: у ручного заказа с предоплатой меняются состав, имя и телефон; у заказа бота с предоплатой - нет
+  r = await P("corder_edit", { id: o3.id, lines: [{ item_code: set, qty: 2 }], client_name: "ZZ_TEST_Клиентка Новая", client_phone: "+7 701 000 00 " + n3 });
+  check("правка: ручной оплаченный заказ - 2 сета, новые имя и телефон", r.ok && near(r.order.total, 40000) && r.order.client_name === "ZZ_TEST_Клиентка Новая"
+    && r.order.client_phone === "770100000" + n3 && r.order.status === "paid", r);
+  r = await P("corder_edit", { id: o3.id, client_phone: "123" });
+  check("правка: кривой телефон - отказ, прежний остался", r.ok === false && r.error === "validation"
+    && (await P("corder_get", { id: o3.id })).order.client_phone === "770100000" + n3, r);
+  const bot = (await call("bot_order_create", { uid: uid(), kind: "pickup", point_id: "zz_test", for_date: d, ready_by: READY,
+    client_phone: "77000000" + n1 + "1", lines: [{ item_code: pie, qty: 1 }] })).order || {};
+  check("бот: заказ бота в той же таблице - канал whatsapp", bot.channel === "whatsapp" && bot.status === "new", bot);
+  r = await P("corder_status", { id: bot.id, to: "awaiting_prepay" });
+  r = await P("corder_edit", { id: bot.id, lines: [{ item_code: pie, qty: 2 }] });
+  check("правка: заказ бота с предоплатой - состав не правится, как раньше", r.ok === false && /предоплатой/.test(r.message), r);
+  r = await P("corder_edit", { id: bot.id, client_name: "ZZ_TEST_X" });
+  check("правка: имя клиента у заказа бота не меняется", r.ok === false && r.error === "validation", r);
+  await P("corder_status", { id: bot.id, to: "paid" });
+
+  // выдача в одно касание - только у ручных заказов
+  r = await P("corder_status", { id: o1.id, to: "issued" });
+  check("выдача: без способа оплаты - отказ", r.ok === false && r.error === "validation", r);
+  r = await P("corder_status", { id: o1.id, to: "issued", pay_kind: "cash" });
+  check("выдача: ручной самовывоз из «подтверждён» сразу «выдан»", r.ok && r.order.status === "issued" && r.order.pay_kind === "cash" && !r.order.check_uid, r);
+  r = await P("corder_status", { id: o3.id, to: "handed_to_courier" });
+  check("доставка: без курьера - отказ", r.ok === false && r.error === "validation", r);
+  r = await P("corder_status", { id: o3.id, to: "handed_to_courier", courier: "ZZ_TEST_Курьер" });
+  check("доставка: ручной оплаченный - сразу «передан курьеру»", r.ok && r.order.status === "handed_to_courier" && r.order.courier === "ZZ_TEST_Курьер", r);
+  r = await P("corder_status", { id: o3.id, to: "delivered", pay_kind: "kaspi_qr" });
+  check("доставка: «доставлен»", r.ok && r.order.status === "delivered", r);
+  r = await P("corder_status", { id: bot.id, to: "issued", pay_kind: "cash" });
+  check("выдача: заказ бота в одно касание не выдаётся - как раньше, «уже в другом статусе»", r.ok === false && r.error === "conflict" && r.order.status === "paid", r);
+  r = await call("corder_status", { pin, point_id: "zz_test", seller: "ZZ_TEST_Наталья", id: o2.id, to: "paid" });
+  check("предоплата: «Оплата пришла» - ждёт → оплачен", r.ok && r.order.status === "paid", r);
+
+  // бэк-офис и кухня
+  r = await call("office_corder_cal_get", { token: t, month, point_id: "zz_test" });
+  const od = (r.days || []).find((x) => x.date === d) || {};
+  check("бэк-офис: календарь месяца по точке - 4 заказа дня (3 ручных и бота)", r.ok && od.n === 4, r);
+  r = await call("office_corder_day_get", { token: t, date: d, point_id: "zz_test" });
+  check("бэк-офис: заказы дня и сводка - самса 10 + 4 сета × 10 = 50", r.ok && (r.orders || []).length === 5 && near(it(r.prep, samsa).qty, 50), { n: (r.orders || []).length, s: it(r.prep, samsa) });
+  r = await call("office_stock_orders_report", { token: t, for_date: d });
+  pr = r.clients_prep || {};
+  // на кухне - только кухонные статусы: выданный o1 (2 сета, 1,5 кг), доставленный o3 (2 сета), оплаченные o2 (10 самсы, сет без техкарты) и бот (1 кг)
+  check("кухня: пирог 1,5 + 1 + 4 сета × 1,5 = 8,5 кг, из них в сетах 6", r.ok && near(it(pr, pie).qty, 8.5) && near(it(pr, pie).in_sets, 6), it(pr, pie));
+  check("кухня: самса 10 + 4 × 10 = 50, сет без техкарты строкой", near(it(pr, samsa).qty, 50) && it(pr, set2).no_chart === true, { s: it(pr, samsa), s2: it(pr, set2) });
+};
+
 // migrate и reimport требуют TANDEM_OWNER_PIN и в "all" входят только при его наличии;
 // любой раздел кроме auth/migrate сначала прогоняет auth — ему нужен токен.
 const NEEDS_OWNER = ["migrate", "reimport", "gate"];
