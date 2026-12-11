@@ -1,4 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
+import { localPauseKey } from "../src/handoff.ts";
 import { Leads } from "../src/leads.ts";
 import { Inbound } from "../src/inbound.ts";
 import { hmacHex } from "../src/uzel.ts";
@@ -52,6 +53,14 @@ Deno.test("вход: повтор того же eventId — без второг�
   await inb.handle(await signed(ev("e1"))); await inb.idle();
   await inb.handle(await signed(ev("e1"))); await inb.idle();
   assertEquals(d.uzelF.sent.length, 1);
+});
+Deno.test("вход: «Узел» не принял передачу продавцу — бот молчит в диалоге и сам, модель не зовётся", async () => {
+  const m = new ScriptModel([]);
+  const { inb, d } = make(m, api());
+  await d.storeM.setState(localPauseKey("d1"), "2026-10-17T04:00:00.000Z");
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(m.requests.length, 0);
+  assertEquals(d.uzelF.sent.length, 0);
 });
 Deno.test("вход: бот на паузе в «Узле» — молчит", async () => {
   const { inb, d } = make(new ScriptModel([]), api({ paused: { kind: "human", reason: null } }));

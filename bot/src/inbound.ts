@@ -7,6 +7,7 @@ import type { DialogState, Lang } from "./types.ts";
 import { detectLang, maskPhone, maskPhonesIn, phoneOf } from "./menu.ts";
 import { handoffText, sellerNote } from "./templates.ts";
 import type { Leads } from "./leads.ts";
+import { locallyPaused } from "./handoff.ts";
 
 export interface InDeps extends Deps {
   uzelApi: Pick<UzelClient, "getDialog" | "messages">; secret: string; debounceMs: number; paused(): Promise<boolean>;
@@ -99,8 +100,9 @@ export class Inbound {
     // который ведёт человек, и сообщения, на которые продавец уже ответил, - тоже заявка. Учёт сам помнит,
     // что уже посчитал.
     await this.trackLead(id, msgs, phone, dlg.contactName ?? st.name);
-    // Ведёт человек или бот на паузе в «Узле» — молчать, но курсор сдвинуть: после возврата это не новое
-    if (dlg.bot.paused || dlg.assignedUserId) {
+    // Ведёт человек или бот на паузе в «Узле» — молчать, но курсор сдвинуть: после возврата это не новое.
+    // Своя пауза — «Узел» не принял передачу продавцу (src/handoff.ts).
+    if (dlg.bot.paused || dlg.assignedUserId || await locallyPaused(this.d.store, id, this.d.now)) {
       if (lastIn >= 0 && msgs[lastIn].id !== st.last_client_msg_id) { st.last_client_msg_id = msgs[lastIn].id; await this.d.store.saveDialog(st); }
       return;
     }
