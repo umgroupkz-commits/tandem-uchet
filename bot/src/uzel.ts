@@ -90,6 +90,14 @@ export class UzelClient {
     const r = await this.req("POST", `/v1/dialogs/${encodeURIComponent(dialogId)}/handoff`, { reason: reason.slice(0, 500) });
     return r.status === 200;
   }
+  /** Отметка владельца «это бот» на этом ключе (GET /v1/webhook, поле isBot). null - узнать нельзя (вебхук не задан,
+   *  ответ не 200). Без отметки «Узел» не ставит боту паузу и не принимает handoff (src/botkey.ts). */
+  async isBotKey(): Promise<boolean | null> {
+    const r = await this.req("GET", "/v1/webhook");
+    if (r.status !== 200) return null;
+    const d = r.json.data as Record<string, unknown> | null | undefined;
+    return d && typeof d.isBot === "boolean" ? d.isBot : null;
+  }
   async registerWebhook(url: string): Promise<string> {
     const r = await this.req("POST", "/v1/webhook", { url });
     if (r.status !== 201) throw new Error(`Узел: вебхук не принят (${r.status}): ${String(r.json.error ?? "")}`);

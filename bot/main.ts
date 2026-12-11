@@ -13,6 +13,7 @@ import { Leads } from "./src/leads.ts";
 import { SmmReports } from "./src/smm.ts";
 import { GroqStt } from "./src/media.ts";
 import { guardHandoff } from "./src/handoff.ts";
+import { BotKeyCheck } from "./src/botkey.ts";
 
 const cfg = loadConfig(Deno.env.toObject());
 const store = new PgStore(cfg.databaseUrl);
@@ -28,8 +29,12 @@ const base = { uchet, uzel: guardHandoff(uzel, store, () => new Date()), store, 
 // Бот отвечает клиентам, только если молчать не велит ни один из трёх уровней: BOT_MODE в bot.env (замок на
 // сервере), client_bot_mode в учёте и расписание client_bot_schedule. Учёт недоступен — решает обычный ход:
 // он сам передаст разговор продавцу, и клиент не останется без ответа.
+// Отметка «это бот» на ключе «Узла» (src/botkey.ts): без неё бот писал бы поверх менеджера. Проверка при старте и раз в час.
+const botKey = new BotKeyCheck({ uzel, store });
+await botKey.refresh();
+setInterval(() => botKey.refresh().catch(() => {}), 60 * 60_000);
 const silent = async () => {
-  if (cfg.silent) return true;
+  if (cfg.silent || !botKey.isBot) return true;
   try {
     const s = (await uchet.menu()).settings;
     if ((s.client_bot_mode ?? "").trim().toLowerCase() === "silent") return true;
@@ -67,4 +72,4 @@ if (cfg.tgToken) {
 }
 Deno.serve({ port: cfg.port }, makeApp({ inbound, cards, tgSecret: cfg.tgWebhookSecret,
   health: async () => ({ ok: true, events_after: await store.getState("events_after"),
-    paused: await store.getState("paused") === true, silent: await silent() }) }));
+    paused: await store.getState("paused") === true, silent: await silent(), bot_key: botKey.isBot }) }));
