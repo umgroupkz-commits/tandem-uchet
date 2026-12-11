@@ -17,6 +17,9 @@ Deno.test("представление: первым сообщением раз�
   const st = await handleTurn(d, newDialog(), "привет", false);
   await handleTurn(d, st, "манты есть?", false);
   assertEquals(d.uzelF.sent.map((x) => x.text), [INTRO, "Что желаете?", "Есть."]);
+  const sys1 = JSON.stringify(m.requests[0]), sys2 = JSON.stringify((m.requests[1] as Record<string, unknown>).messages);
+  assert(sys1.includes("Не здоровайся"), "модель знает, что приветствие ушло");
+  assertEquals(sys2.split("Не здоровайся").length, 2, "во втором ходе новой подсказки нет");
 });
 
 Deno.test("представление: идёт и перед итогом из инструмента, а не после него", async () => {

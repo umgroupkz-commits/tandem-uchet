@@ -72,12 +72,13 @@ export async function handleTurn(deps: Deps, st: DialogState, clientText: string
     update = `Меню и правила обновились — действуют эти:\n${ctxNow}\n\n`;
     st.menu_seen_hash = fingerprint(ctxNow);
   }
-  st.convo.push({ role: "system", content: update + `Сейчас ${nowText(deps.now())} (Темиртау). Клиент: ${st.name ?? "имя неизвестно"}. Корзина: ${JSON.stringify(st.cart)}. ` +
-    `Получение: ${JSON.stringify(st.details)}. Этап: ${st.stage}${st.last_order_no ? `, последний заказ №${st.last_order_no}` : ""}.` });
-  st.last_activity = deps.now().toISOString();
   // В начале разговора бот представляется (текст из настроек). Перед первым же сообщением хода, кто бы его ни слал:
   // ответ модели или итог из инструмента. Сбой хода — без представления: клиент получит только фразу передачи.
   const intro = base === 0 ? introText(menu.settings, st.lang) : "";
+  if (intro) update += `Приветствие и представление клиенту уйдут сами перед твоим ответом: «${intro}» Не здоровайся и не представляйся, сразу по делу.\n\n`;
+  st.convo.push({ role: "system", content: update + `Сейчас ${nowText(deps.now())} (Темиртау). Клиент: ${st.name ?? "имя неизвестно"}. Корзина: ${JSON.stringify(st.cart)}. ` +
+    `Получение: ${JSON.stringify(st.details)}. Этап: ${st.stage}${st.last_order_no ? `, последний заказ №${st.last_order_no}` : ""}.` });
+  st.last_activity = deps.now().toISOString();
   let needIntro = !!intro;
   const send = async (id: string, t: string) => {
     if (needIntro) { needIntro = false; await deps.uzel.send(id, intro); }
