@@ -390,7 +390,8 @@ create table if not exists tandem.order_menu (
   sort_order integer default 0 not null,
   active boolean default true not null,
   updated_at timestamp with time zone default now() not null,
-  updated_by text
+  updated_by text,
+  shop_only boolean default false not null
 );
 
 create table if not exists tandem.order_plan (
@@ -1512,7 +1513,7 @@ begin
       when 'set_packaging'  then public.tandem_set_packaging(v_owner, coalesce(payload->'data','[]'::jsonb))
       when 'set_short_list' then public.tandem_set_short_list(v_owner, coalesce(payload->>'point',''), coalesce(payload->'codes','[]'::jsonb))
       when 'bot_menu'       then tandem.cmenu_bot()
-      when 'bot_order_quote'  then tandem.corder_check(payload)
+      when 'bot_order_quote'  then tandem.corder_check(payload - 'shop')   /* 0082 */
       when 'bot_order_create' then tandem.corder_create(payload)
       when 'bot_order_events' then tandem.corder_events(coalesce(tandem.to_num(payload->>'after'), 0)::bigint, coalesce(tandem.to_num(payload->>'limit'), 200)::int)
       when 'bot_order_get'    then coalesce((select jsonb_build_object('ok', true, 'order', tandem.corder_json(o.id)) from tandem.client_orders o
@@ -3037,10 +3038,10 @@ AS $function$
     'points', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.sort_order)
                           from tandem.points p
                          where p.id = any(string_to_array(replace(tandem.setting('client_pickup_points', 'eneshka'), ' ', ''), ','))), '[]'::jsonb),
-    'items', coalesce((select jsonb_agg(tandem.cmenu_json(m) - 'kassa_price' - 'price_checked_by' - 'price_checked_at' - 'item_name' - 'updated_by' - 'item_ok'
+    'items', coalesce((select jsonb_agg(tandem.cmenu_json(m) - 'kassa_price' - 'price_checked_by' - 'price_checked_at' - 'item_name' - 'updated_by' - 'item_ok' - 'shop_only'   /* 0082 */
                                         order by m.section, m.sort_order, m.title_ru)
                          from tandem.order_menu m join tandem.items i on i.code = m.item_code
-                        where m.active and m.price_checked_at is not null and i.active and i.for_sale and not i.training), '[]'::jsonb))
+                        where m.active and m.price_checked_at is not null and i.active and i.for_sale and not i.training and not m.shop_only), '[]'::jsonb))
 $function$
 ;
 
@@ -3056,7 +3057,7 @@ AS $function$
     'ready_kind', m.ready_kind, 'checked', m.price_checked_at is not null,
     'price_checked_by', m.price_checked_by, 'price_checked_at', m.price_checked_at,
     'stop_until', m.stop_until, 'stopped', m.stop_until is not null and m.stop_until >= tandem.local_now()::date,
-    'sort_order', m.sort_order, 'active', m.active, 'updated_by', m.updated_by,
+    'sort_order', m.sort_order, 'active', m.active, 'updated_by', m.updated_by, 'shop_only', m.shop_only,   /* 0082 */
     'kassa_price', coalesce((select pp.price from tandem.item_prices pp where pp.point_id = 'eneshka' and pp.item_code = m.item_code), i.price))
   from tandem.items i where i.code = m.item_code
 $function$
@@ -3128,6 +3129,8 @@ begin
      where mm.item_code = x->>'item_code';
     if m.item_code is null or not m.active or m.price_checked_at is null or not m.sellable then
       return tandem.err('validation', 'Позиции нет в меню заказов: ' || coalesce(x->>'item_code', '—')); end if;
+    if m.shop_only and coalesce(payload->>'shop', '') <> 'true' then   /* 0082: только магазин - не для бота */
+      return tandem.err('validation', 'Позиции нет в меню заказов: ' || coalesce(x->>'item_code', '-')); end if;
     if m.stop_until is not null and m.stop_until >= v_date then
       return tandem.err('stopped', format('«%s» на %s нет', m.title_ru, to_char(v_date, 'DD.MM'))); end if;
     v_qty := round(tandem.to_num(x->>'qty'), 3);   -- как хранится (numeric(10,3)): сумма считается от того же числа
@@ -3192,7 +3195,7 @@ begin
   select id into v_id from tandem.client_orders where uid = v_uid;
   if v_id is not null then return jsonb_build_object('ok', true, 'repeat', true, 'order', tandem.corder_json(v_id)); end if;
   if length(v_phone) < 10 or length(v_phone) > 15 then return tandem.err('validation', 'Нужен телефон клиента'); end if;
-  v_q := tandem.corder_check(payload);
+  v_q := tandem.corder_check(payload - 'shop');   /* 0082 */
   if not coalesce((v_q->>'ok')::boolean, false) then return v_q; end if;
   v_q := v_q->'quote';
   select coalesce(max(no), 0) + 1 into v_no from tandem.client_orders where no_date = v_day;
@@ -3655,7 +3658,7 @@ begin
   if v_name is null then return tandem.err('validation', 'Укажите имя клиента'); end if;
   if v_phone is null then return tandem.err('validation', 'Телефон клиента - 10 или 11 цифр, например 8 701 123 45 67'); end if;
   if v_status is null then return tandem.err('validation', 'Предоплата - без предоплаты, ждёт предоплаты или получена'); end if;
-  v_q := tandem.corder_check(payload || jsonb_build_object('point_id', p_point));
+  v_q := tandem.corder_check(payload || jsonb_build_object('point_id', p_point, 'shop', true));   /* 0082 */
   if not coalesce((v_q->>'ok')::boolean, false) then return v_q; end if;
   v_q := v_q->'quote';
   select coalesce(max(no), 0) + 1 into v_no from tandem.client_orders where no_date = v_day;
@@ -5989,16 +5992,17 @@ begin
     if v_unit <> 'кг' and (v_min <> trunc(v_min) or v_step <> trunc(v_step)) then
       return tandem.err('validation', 'У штучного и сетов минимум и шаг — целые'); end if;
     insert into tandem.order_menu as m (item_code, title_ru, title_kz, composition_ru, composition_kz, unit_label, price,
-                                        min_qty, step, section, ready_kind, sort_order, active, updated_at, updated_by)
+                                        min_qty, step, section, ready_kind, sort_order, active, updated_at, updated_by, shop_only)   /* 0082 */
     values (v_code, btrim(payload->>'title_ru'), nullif(btrim(coalesce(payload->>'title_kz', '')), ''),
             nullif(btrim(coalesce(payload->>'composition_ru', '')), ''), nullif(btrim(coalesce(payload->>'composition_kz', '')), ''),
             v_unit, v_price, v_min, v_step, coalesce(nullif(btrim(coalesce(payload->>'section', '')), ''), 'Выпечка'), v_kind,
-            coalesce((payload->>'sort_order')::int, 0), coalesce((payload->>'active')::boolean, true), now(), v_user.login)
+            coalesce((payload->>'sort_order')::int, 0), coalesce((payload->>'active')::boolean, true), now(), v_user.login, coalesce(payload->>'shop_only', '') = 'true')
     on conflict (item_code) do update set
       title_ru = excluded.title_ru, title_kz = excluded.title_kz, composition_ru = excluded.composition_ru,
       composition_kz = excluded.composition_kz, unit_label = excluded.unit_label, price = excluded.price,
       min_qty = excluded.min_qty, step = excluded.step, section = excluded.section, ready_kind = excluded.ready_kind,
       sort_order = excluded.sort_order, active = excluded.active, updated_at = now(), updated_by = excluded.updated_by,
+      shop_only = case when payload ? 'shop_only' then excluded.shop_only else m.shop_only end,
       -- смена цены снимает отметку «сверена»: новую цену кто-то должен подтвердить заново
       price_checked_at = case when m.price = excluded.price then m.price_checked_at end,
       price_checked_by = case when m.price = excluded.price then m.price_checked_by end;
