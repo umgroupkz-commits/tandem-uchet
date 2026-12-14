@@ -8,6 +8,7 @@ import { detectLang, maskPhone, maskPhonesIn, phoneOf } from "./menu.ts";
 import { handoffText, sellerNote } from "./templates.ts";
 import type { Leads } from "./leads.ts";
 import { locallyPaused } from "./handoff.ts";
+import { HUMAN_HOLD_MS, humanFlags, msgTime as at } from "./human.ts";
 
 export interface InDeps extends Deps {
   uzelApi: Pick<UzelClient, "getDialog" | "messages">; secret: string; debounceMs: number; paused(): Promise<boolean>;
@@ -19,7 +20,6 @@ export interface InDeps extends Deps {
 }
 const SIX_H = 6 * 3600e3, HALF_H = 30 * 60e3;
 const HUMAN = new Set(["operator", "phone_echo"]);
-const at = (m: UzelMessage) => Date.parse(m.occurredAt ?? m.createdAt ?? "") || 0;
 // Вложение любого вида (фото, видео, голосовое, аудио, документ, стикер, неизвестное) или не-текст без текста
 const notText = (m: UzelMessage) => !!m.attachment || (m.type !== "text" && !(m.text ?? "").trim());
 
@@ -90,9 +90,10 @@ export class Inbound {
     // Новое от клиента — после курсора и после последнего ответа человека (то, на что ответил человек, уже
     // разобрано). Курсора нет в окне — только после последнего исходящего вообще. Ответ самого бота
     // (program) при найденном курсоре границей не служит: клиент мог дописать, пока бот отвечал.
+    // Автоответ WhatsApp Business с телефона - не ответ человека (src/human.ts).
     const lastIdx = (pred: (m: UzelMessage) => boolean) => msgs.findLastIndex(pred);
     const cursor = st.last_client_msg_id ? msgs.findIndex((m) => m.id === st.last_client_msg_id) : -1;
-    const human = lastIdx((m) => m.direction === "out" && HUMAN.has(m.author ?? ""));
+    const human = humanFlags(msgs).lastIndexOf(true);
     const start = st.last_client_msg_id && cursor < 0 ? lastIdx((m) => m.direction === "out") : Math.max(cursor, human);
     const clientNew = msgs.slice(start + 1).filter((m) => m.direction === "in");
     const lastIn = lastIdx((m) => m.direction === "in");
@@ -107,6 +108,13 @@ export class Inbound {
       return;
     }
     if (!clientNew.length) return;
+    // Паузу после ответа человека «Узел» ставит, только если бот в диалоге уже писал. Не писал, а человек отвечал
+    // недавно - чат ведёт человек: молчать. Вернули боту кнопкой - bot.leading, и это сильнее срока.
+    if (!dlg.bot.leading && human >= 0 && this.d.now().getTime() - at(msgs[human]) < HUMAN_HOLD_MS) {
+      st.last_client_msg_id = msgs[lastIn].id; await this.d.store.saveDialog(st);
+      await this.d.store.journal("human", id, "чат ведёт продавец - бот не вступает");
+      return;
+    }
     const lastClient = clientNew[clientNew.length - 1];
     st.last_client_msg_id = lastClient.id;
     const now = this.d.now().getTime();

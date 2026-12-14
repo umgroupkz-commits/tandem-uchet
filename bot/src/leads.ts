@@ -6,6 +6,7 @@
 // оповещения опоздали или продавец уже ответил (16.11.2026 из-за этого сводка показывала нули).
 // Когда разговор затих, модель читает всю переписку эпизода и говорит, был ли заказ, что заказали, на какую
 // дату и почему не заказали. Сумму по меню считает программа, а не модель; названную оператором - берёт как есть.
+import { humanFlags } from "./human.ts";
 import type { Lead, Menu } from "./types.ts";
 import type { Store } from "./store.ts";
 import type { Block, ModelClient } from "./dialog.ts";
@@ -46,8 +47,12 @@ export interface Analysis {
 
 const iso = (t: number) => new Date(t).toISOString();
 const atOf = (m: UzelMessage) => Date.parse(m.occurredAt ?? m.createdAt ?? "") || 0;
-// В обращении считаются сообщения клиента и ответы людей (из окна «Узла» или с телефона). Ответ бота - нет.
-const countable = (m: UzelMessage) => m.direction === "in" || m.author === "operator" || m.author === "phone_echo";
+// В обращении считаются сообщения клиента и ответы людей (из окна «Узла» или с телефона). Ответ бота и автоответ
+// WhatsApp Business - нет (src/human.ts).
+function countable(msgs: UzelMessage[]): UzelMessage[] {
+  const sorted = msgs.slice().sort((a, b) => atOf(a) - atOf(b)), human = humanFlags(sorted);
+  return sorted.filter((m, i) => m.direction === "in" || human[i]);
+}
 
 export class Leads {
   constructor(private d: LeadDeps) {}
@@ -58,7 +63,7 @@ export class Leads {
   async sync(dlg: { id: string; phone: string | null; name: string | null }, msgs: UzelMessage[]): Promise<number> {
     const hwKey = `leadhw:${dlg.id}`;
     const hw = Math.max((await this.d.store.getState<number>(hwKey)) ?? 0, this.d.now().getTime() - LOOKBACK_D * 86400e3);
-    const fresh = msgs.filter((m) => atOf(m) > hw && countable(m)).sort((a, b) => atOf(a) - atOf(b));
+    const fresh = countable(msgs).filter((m) => atOf(m) > hw);
     if (!fresh.length) return 0;
     let cur = await this.d.store.latestLead(dlg.id);
     const touched = new Map<string, Lead>();
@@ -226,6 +231,7 @@ export function episodeSlice(sorted: UzelMessage[], start: number): UzelMessage[
     before.unshift(m);
   }
   out.push(...before);
+  const counted = new Set(countable(sorted));
   let last = start;
   for (const m of sorted) {
     const t = atOf(m);
@@ -234,7 +240,7 @@ export function episodeSlice(sorted: UzelMessage[], start: number): UzelMessage[
     if (gap && m.direction === "in") break;
     if (gap) continue;
     out.push(m);
-    if (countable(m)) last = Math.max(last, t);
+    if (counted.has(m)) last = Math.max(last, t);
   }
   return out;
 }

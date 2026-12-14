@@ -6,11 +6,11 @@ import { hmacHex } from "../src/uzel.ts";
 import { deps, newDialog, ScriptModel, text } from "./fakes.ts";
 
 const SECRET = "whsec_t";
-function api(over: Partial<{ paused: unknown; assigned: string | null; msgs: unknown[]; chatId: string; addressKind: string; contactPhone: string | null }> = {}) {
+function api(over: Partial<{ paused: unknown; assigned: string | null; msgs: unknown[]; chatId: string; addressKind: string; contactPhone: string | null; leading: boolean }> = {}) {
   return {
     getDialog: () => Promise.resolve({ id: "d1", chatId: over.chatId ?? "77011234567", contactName: "Айгуль", assignedUserId: over.assigned ?? null,
       addressKind: over.addressKind ?? "phone", contactPhone: "contactPhone" in over ? over.contactPhone : (over.chatId ?? "77011234567"),
-      bot: { leading: true, paused: over.paused ?? null } }),
+      bot: { leading: over.leading ?? true, paused: over.paused ?? null } }),
     messages: () => Promise.resolve(over.msgs ?? [
       { id: "m2", direction: "in", type: "text", text: "и манты", author: "client", attachment: null, occurredAt: "2026-10-17T05:00:02Z" },
       { id: "m1", direction: "in", type: "text", text: "пирог хочу", author: "client", attachment: null, occurredAt: "2026-10-17T05:00:00Z" },
@@ -69,7 +69,7 @@ Deno.test("вход: бот на паузе в «Узле» — молчит", a
 });
 Deno.test("вход: после клиента ответил человек с телефона — молчит", async () => {
   const { inb, d } = make(new ScriptModel([]), api({ msgs: [
-    { id: "m3", direction: "out", type: "text", text: "Здравствуйте, сейчас", author: "phone_echo", attachment: null, occurredAt: "2026-10-17T05:00:05Z" },
+    { id: "m3", direction: "out", type: "text", text: "Здравствуйте, сейчас", author: "phone_echo", attachment: null, occurredAt: "2026-10-17T05:00:40Z" },
     { id: "m2", direction: "in", type: "text", text: "пирог", author: "client", attachment: null, occurredAt: "2026-10-17T05:00:02Z" } ] }));
   await inb.handle(await signed(ev("e1"))); await inb.idle();
   assertEquals(d.uzelF.sent.length, 0);
@@ -295,4 +295,57 @@ Deno.test("вход: продавец уже ответил на всё - зая
   assertEquals(d.storeM.leads[0].first_reply_at, "2026-10-17T05:03:00.000Z");
   assertEquals(pushed.length, 1, "в учёт - одной записью");
   assertEquals(d.uzelF.sent.length, 0, "тихий режим - ни слова");
+});
+
+// Случаи из чатов Енешки 12-13.12.2026
+const AUTO = "КАРАГАНДА ДОСТАВКА -БЕСПЛАТНО ОТ 25000ТГ";
+Deno.test("вход: автоответ WhatsApp Business - не ответ человека, первое сообщение клиента не пропускается", async () => {
+  const m = new ScriptModel([{ content: [text("Записала")], stop_reason: "end_turn" }]);
+  const { inb, d, pushed } = make(m, api({ leading: false, msgs: [
+    msg("m1", "in", "можно доставку манты по 1 кг", "2026-10-17T04:59:50Z"),
+    msg("m2", "out", AUTO, "2026-10-17T04:59:53Z", "phone_echo"),
+    msg("m3", "in", "Темиртау", "2026-10-17T04:59:58Z"),
+  ] }));
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(d.uzelF.sent.map((x) => x.text), ["Записала"]);
+  assert(userText(m).includes("манты по 1 кг") && userText(m).includes("Темиртау"), userText(m));
+  assertEquals(pushed.at(-1)!.first_reply_at, null, "автоответ не считается первым ответом продавца");
+});
+Deno.test("вход: чат ведёт продавец, бот в нём ещё не писал - бот не вступает, курсор сдвинут", async () => {
+  const m = new ScriptModel([]);
+  const { inb, d } = make(m, api({ leading: false, msgs: [
+    msg("m1", "out", "Добрый день. Сегодня будет доставка?", "2026-10-17T02:20:00Z", "phone_echo"),
+    msg("m2", "in", "Из этой позиции только блины есть,", "2026-10-17T04:59:58Z"),
+  ] }));
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(m.requests.length, 0);
+  assertEquals(d.uzelF.sent.length, 0);
+  assertEquals(d.uzelF.handoffs.length, 0);
+  assertEquals(d.storeM.dialogs.get("d1")!.last_client_msg_id, "m2");
+});
+Deno.test("вход: голосовое в чате, который ведёт продавец, - тоже молчит", async () => {
+  const { inb, d } = make(new ScriptModel([]), api({ leading: false, msgs: [
+    msg("m1", "out", null, "2026-10-17T02:20:00Z", "phone_echo", { type: "voice", attachment: { kind: "voice" } }),
+    msg("m2", "in", null, "2026-10-17T04:59:58Z", "client", { type: "voice", attachment: { kind: "voice" } }),
+  ] }));
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(d.uzelF.sent.length, 0);
+});
+Deno.test("вход: продавец отвечал больше 12 часов назад - бот отвечает", async () => {
+  const m = new ScriptModel([{ content: [text("Здравствуйте")], stop_reason: "end_turn" }]);
+  const { inb, d } = make(m, api({ leading: false, msgs: [
+    msg("m1", "out", "Спасибо за заказ", "2026-10-16T16:00:00Z", "phone_echo"),
+    msg("m2", "in", "хочу пирог", "2026-10-17T04:59:58Z"),
+  ] }));
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(d.uzelF.sent.map((x) => x.text), ["Здравствуйте"]);
+});
+Deno.test("вход: «Вернуть боту» сильнее 12 часов - бот отвечает сразу", async () => {
+  const m = new ScriptModel([{ content: [text("Конечно")], stop_reason: "end_turn" }]);
+  const { inb, d } = make(m, api({ leading: true, msgs: [
+    msg("m1", "out", "Сейчас вернётся помощник", "2026-10-17T04:50:00Z", "operator"),
+    msg("m2", "in", "хочу пирог", "2026-10-17T04:59:58Z"),
+  ] }));
+  await inb.handle(await signed(ev("e1"))); await inb.idle();
+  assertEquals(d.uzelF.sent.map((x) => x.text), ["Конечно"]);
 });
