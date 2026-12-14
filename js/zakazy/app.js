@@ -2,8 +2,8 @@
 // (Енешка в декабре 2026 работает по дневному отчёту). Записать заказ по телефону или в магазине, календарь месяца,
 // заказы дня, «Что приготовить», статусы до выдачи. Вход - как у заявки на кухню: точка, её код и имя того, кто
 // работает (оно попадает в заказ - «кто принял»). Список, календарь и форма - модуль кассы js/kassa/orders.js.
-import { el } from "../office/ui.js?v=45";
-import { mountOrders, stopOrders } from "../kassa/orders.js?v=45";
+import { el } from "../office/ui.js?v=46";
+import { mountOrders, stopOrders } from "../kassa/orders.js?v=46";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же адресе.
 const API = window.TANDEM_API_URL || (/\.github\.io$/.test(location.hostname) ? "https://qeehxcnnuzuwskznhdyg.supabase.co/functions/v1/uchet" : location.origin + "/");
@@ -88,7 +88,7 @@ function openShell() {
 
 $("lbtn").onclick = doLogin;
 $("lpin").onkeydown = (e) => { if (e.key === "Enter") $("lwho").focus(); };
-$("lwho").onkeydown = (e) => { if (e.key === "Enter") doLogin(); };
+$("lwho").onkeydown = (e) => { if (e.key === "Enter" && !e.repeat) $("lbtn").click(); };   // одно нажатие - одна попытка
 $("whobtn").onclick = () => {
   const v = window.prompt("Как вас зовут? Имя попадает в заказы («кто принял»).", S.who);
   if (v && v.trim()) { S.who = v.trim(); store.set(WHO, S.who); $("whobtn").textContent = "Работает: " + S.who; }

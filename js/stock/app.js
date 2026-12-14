@@ -1,6 +1,6 @@
-import { api, session, setSession, BUILD } from "../office/api.js?v=45";
-import { el, toast } from "../office/ui.js?v=45";
-import { ask, clearDraftsAll } from "./common.js?v=45";
+import { api, session, setSession, BUILD } from "../office/api.js?v=46";
+import { el, toast } from "../office/ui.js?v=46";
+import { ask, clearDraftsAll, withBusy } from "./common.js?v=46";
 
 const $ = (id) => document.getElementById(id);
 const SCENARIOS = [
@@ -129,7 +129,7 @@ async function openScenario(id) {
   ctx.where = (SCENARIOS.find((x) => x.id === id) || {}).title || id;
   const main = $("main"); main.innerHTML = '<div class="dim">Загрузка…</div>';
   try {
-    const mod = await import(`./${id}.js?v=45`);
+    const mod = await import(`./${id}.js?v=46`);
     main.innerHTML = ""; await mod.mount(main, ctx);
   } catch (e) { main.innerHTML = ""; main.append(el("div", { class: "err" }, "Сценарий не открылся: " + e.message)); }
 }
@@ -149,8 +149,9 @@ function result({ title, lines = [], again, warnings = [], bad = false, buttons 
   main.append(el("div", { class: "bar" }, ...acts, el("button", { class: "ghost", onclick: home }, "В меню")));
 }
 
-$("lbtn").addEventListener("click", doLogin);
-$("lpin").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
+// Одно нажатие - одна попытка: сервер считает каждый неверный PIN, пятый закрывает вход на 15 минут (0084).
+$("lbtn").addEventListener("click", () => withBusy($("lbtn"), doLogin));
+$("lpin").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) $("lbtn").click(); });
 $("nbtn").addEventListener("click", doChangePin);
 $("changestore").addEventListener("click", chooseStore);
 // Сессия истекла посреди работы: api() не перезагружает страницу, а шлёт это событие.

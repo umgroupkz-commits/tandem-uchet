@@ -2,9 +2,9 @@
 // попадает в дневной отчёт точки и на склад (миграция 0033). Связь на точках нестабильная, поэтому
 // чек сначала кладётся в очередь планшета (localStorage) и досылается в фоне; сервер узнаёт
 // повторную досылку по uid и второй чек не создаёт.
-import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=45";
-import { mountOrders, stopOrders } from "./orders.js?v=45";
-import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=45";
+import { el, fmt, toast, today, debounce, isoDate } from "../office/ui.js?v=46";
+import { mountOrders, stopOrders } from "./orders.js?v=46";
+import { initFiscal, fiscalOn, fiscalize, retryPending, fiscalBadges, xReport, moneyOp, autoPrint, setAutoPrint, pendingCount, queueFiscal, moneyJournal } from "./fiscal.js?v=46";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
@@ -1181,7 +1181,7 @@ initFiscal({ call: (a, p) => call(a, p, null, 45000), point: () => S.point, sell
   changed: () => drawFiscalWarn(), blocked: () => S.authFail });
 $("lbtn").onclick = doLogin;
 $("lpin").onkeydown = (e) => { if (e.key === "Enter") $("lseller").focus(); };
-$("lseller").onkeydown = (e) => { if (e.key === "Enter") doLogin(); };
+$("lseller").onkeydown = (e) => { if (e.key === "Enter" && !e.repeat) $("lbtn").click(); };   // одно нажатие - одна попытка
 $("logout").onclick = logout;
 $("tab-sale").onclick = () => showTab("sale");
 $("tab-shift").onclick = () => showTab("shift");

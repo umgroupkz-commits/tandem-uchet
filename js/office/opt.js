@@ -6,12 +6,12 @@
 // Права - раздел opt: сервер проверяет сам, здесь лишь не показываем кнопок, которые он отклонит. Кухня видит опт в плане
 // «Склад → Заявки» (kitchenBlock ниже). Страница водителя - opt.html, отдельно.
 // office.html?mock=1 - выдуманные ответы вместо сервера (opt-mock.js; в обычном режиме этот файл не грузится).
-import { api, can, LONG_MS } from "./api.js?v=45";
-import { el, toast, errText, modal, today, isoDate, uid, confirmDlg, debounce, saveFailed } from "./ui.js?v=45";
-import { fmtDateTime, itemPicker } from "./inputs.js?v=45";
-import { printHtml } from "../kassa/receipt.js?v=45";
-import * as U from "../kassa/orders-util.js?v=45";
-import * as O from "./opt-util.js?v=45";
+import { api, can, LONG_MS } from "./api.js?v=46";
+import { el, toast, errText, modal, today, isoDate, uid, confirmDlg, debounce, saveFailed } from "./ui.js?v=46";
+import { fmtDateTime, itemPicker } from "./inputs.js?v=46";
+import { printHtml } from "../kassa/receipt.js?v=46";
+import * as U from "../kassa/orders-util.js?v=46";
+import * as O from "./opt-util.js?v=46";
 
 export const MOCK = typeof location !== "undefined" && /[?&]mock=1(&|$)/.test(String(location.search || ""));
 let mockP = null;
@@ -19,7 +19,7 @@ let mockP = null;
 // Заглушка одна на страницу: первые запросы идут параллельно, поэтому храним обещание, а не готовый объект.
 export async function call(action, payload, opts) {
   if (MOCK) {
-    mockP = mockP || import("./opt-mock.js?v=45").then((m) => m.createMock(today()));
+    mockP = mockP || import("./opt-mock.js?v=46").then((m) => m.createMock(today()));
     const r = await (await mockP)(action, payload || {});
     if (r) return r;
   }

@@ -1,7 +1,7 @@
 // Заявка точки на кухню на завтра (миграция 0038). Точка выбирает позиции только из своего меню,
 // до отсечки (по умолчанию 20:00 по времени Казахстана) заявку можно править; после — кухня печёт
 // по сводному плану, а заявка этого дня только читается.
-import { el, fmt, toast, debounce } from "../office/ui.js?v=45";
+import { el, fmt, toast, debounce } from "../office/ui.js?v=46";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же
 // адресе (рабочий прокси и стенды отдают экраны и API вместе). Раньше запасным везде был Supabase, и рабочий экран
@@ -319,7 +319,7 @@ function feedback(on) {
 }
 
 $("lbtn").onclick = doLogin;
-$("lwho").onkeydown = (e) => { if (e.key === "Enter") doLogin(); };
+$("lwho").onkeydown = (e) => { if (e.key === "Enter" && !e.repeat) $("lbtn").click(); };   // одно нажатие - одна попытка
 $("logout").onclick = () => {
   if (S.dirty && !window.confirm("Изменения не отправлены — черновик останется на этом телефоне. Выйти?")) return;
   S.point = null; S.pin = ""; S.dirty = false; S.data = null; feedback(false); initLogin();

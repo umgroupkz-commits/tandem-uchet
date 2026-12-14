@@ -115,14 +115,14 @@
   </div>
 </div>
 
-<script src="config.js?v=45"></script>
-<script src="js/tour.js?v=45"></script>
-<script src="js/tours/sklad.js?v=45"></script>
-<script src="js/tours/buh.js?v=45"></script>
-<script src="js/tours/tech.js?v=45"></script>
-<script src="js/tours/kassa.js?v=45"></script>
-<script src="js/tours/point.js?v=45"></script>
-<script src="js/tours/owner.js?v=45"></script>
+<script src="config.js?v=46"></script>
+<script src="js/tour.js?v=46"></script>
+<script src="js/tours/sklad.js?v=46"></script>
+<script src="js/tours/buh.js?v=46"></script>
+<script src="js/tours/tech.js?v=46"></script>
+<script src="js/tours/kassa.js?v=46"></script>
+<script src="js/tours/point.js?v=46"></script>
+<script src="js/tours/owner.js?v=46"></script>
 <script>
 // Страница обучения: код обучения → учебные входы всех ролей (их же уроки подставляют сами) → роль →
 // уроки по порядку (движок js/tour.js ведёт прямо в рабочих экранах) → «теперь сами» без подсказок.
@@ -207,7 +207,7 @@ async function openCode() {
   $("code").value = ""; drawCreds(); drawLessons();
 }
 $("codebtn").onclick = openCode;
-$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") openCode(); });
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) $("codebtn").click(); });   // одно нажатие - одна попытка
 $("forget").onclick = () => { if (!confirm("Стереть учебные входы на этом устройстве? Снова откроются по коду обучения.")) return; LS.set("tandem_training", null); drawCreds(); drawLessons(); };
 
 // ---------------------------------------------------------------- роли и уроки

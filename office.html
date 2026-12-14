@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1F3864">
 <title>Тандем KZ — бэк-офис</title>
-<link rel="stylesheet" href="office.css?v=45">
+<link rel="stylesheet" href="office.css?v=46">
 </head>
 <body>
 <div id="login" class="login" hidden>
   <div class="card">
     <h1>Тандем KZ · бэк-офис</h1>
-    <div class="sub">Справочники, техкарты, склад · сборка 45</div>
+    <div class="sub">Справочники, техкарты, склад · сборка 46</div>
     <label for="llogin">Логин</label>
     <input id="llogin" autocomplete="username" autocapitalize="off">
     <label for="lpin">PIN</label>
@@ -24,7 +24,7 @@
 <div id="pinchange" class="login" hidden>
   <div class="card">
     <h1 id="ptitle">Смените PIN</h1>
-    <div class="sub"><span id="pfirst">Временный PIN нужно заменить своим. </span>PIN — только цифры: не меньше 4, у администратора и собственника — не меньше 6.</div>
+    <div class="sub"><span id="pfirst">Для работы нужен новый PIN. </span>PIN - только цифры: не меньше 4, у администратора, собственника и бухгалтера - не меньше 6.</div>
     <div id="opinbox">
       <label for="opin">Текущий PIN</label>
       <input id="opin" type="password" inputmode="numeric" autocomplete="current-password">
@@ -52,7 +52,7 @@
       <button id="rbtn">Войти</button>
     </div>
     <div id="rstep2" hidden>
-      <div class="sub">PIN сброшен администратором — задайте свой. Только цифры: не меньше 4, у администратора и собственника — не меньше 6.</div>
+      <div class="sub">PIN нужно задать заново. Только цифры: не меньше 4, у администратора, собственника и бухгалтера - не меньше 6.</div>
       <label for="rnpin">Новый PIN</label>
       <input id="rnpin" type="password" inputmode="numeric" autocomplete="new-password">
       <label for="rnpin2">Ещё раз</label>
@@ -79,10 +79,10 @@
   <main id="main"></main>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="config.js?v=45"></script>
+<script src="config.js?v=46"></script>
 <!-- Кнопка «Замечание»: обычный скрипт до модуля, app.js вызывает TandemFeedback.mount после входа. -->
-<script src="js/feedback.js?v=45"></script>
-<script src="js/tour.js?v=45"></script>
-<script type="module" src="js/office/app.js?v=45"></script>
+<script src="js/feedback.js?v=46"></script>
+<script src="js/tour.js?v=46"></script>
+<script type="module" src="js/office/app.js?v=46"></script>
 </body>
 </html>

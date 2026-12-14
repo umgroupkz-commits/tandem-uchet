@@ -160,8 +160,16 @@ function post(action, payload, ms) {
     return { ok: false, offline: true, error: NET_ERR };
   }).then(function (res) {
     if (timer) clearTimeout(timer);
-    return res === null || typeof res !== 'object' ? { ok: false, error: 'Пустой ответ сервера' } : res;
+    res = res === null || typeof res !== 'object' ? { ok: false, error: 'Пустой ответ сервера' } : res;
+    if (res.error === 'Нет доступа' && (S.role === 'owner' || S.role === 'driver') && payload && payload.pin === S.pin) codeLost();
+    return res;
   });
+}
+/* Код собственника или водителя сменили, а сводка или журнал развоза открыты: каждое нажатие ушло бы с прежним кодом и
+   засчиталось ошибкой, а после десяти за 5 минут сервер не принимает и новый. Возвращаем на вход, как в опте. */
+function codeLost() {
+  logout();
+  $('oerr').textContent = 'Код не подошёл - его могли сменить. Введите код ещё раз.';
 }
 function api(action, payload, ms) {
   payload = payload || {};
@@ -1167,6 +1175,9 @@ function showDriver() {
   $('screen-dash').hidden = true; $('screen-driver').hidden = false;
   showFeedback(true);
   optLink();
+  // Новый вход - новая запись: дата и клиент здесь сбрасываются, поэтому и суммы прежней не остаются.
+  ['rdeliv', 'rpaid', 'rret', 'rnote'].forEach(function (id) { $(id).value = ''; });
+  $('rmsg').textContent = '';
   $('rdate').value = today();
   loadRealization();
 }
@@ -2117,7 +2128,7 @@ window.addEventListener('DOMContentLoaded', function () {
   // Enter в поле кода — вход, как кнопка рядом (owner У6): без мыши.
   var enterTo = function (id, asOwner) {
     $(id).addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' || e.isComposing) return;
+      if (e.key !== 'Enter' || e.isComposing || e.repeat) return;   // удержанный Enter - одна попытка, а не очередь
       e.preventDefault();
       if (!$(asOwner ? 'btn-owner' : 'btn-login').disabled) doLogin(asOwner);
     });

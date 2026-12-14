@@ -58,7 +58,128 @@ async function until(expr, ms = 15000) {
 const clickText = (sel, text) => js(`const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.trim() === ${JSON.stringify(text)}); if (b) b.click(); return !!b;`);
 
 try {
-  console.log("сайт: " + SITE + "\n\n== экраны без входа");
+  console.log("сайт: " + SITE + "\n\n== одно нажатие - одна попытка входа");
+  // Сервер считает каждый неверный код: пятый PIN закрывает вход в бэк-офис на 15 минут (0084), десятый код точки - её кассу на
+  // 5 минут. Двойной щелчок и удержанный Enter обязаны уйти одним запросом. Нажатия настоящие (CDP), а ответы входа
+  // подставные: на сервер эти попытки не уходят, поэтому секция безопасна и на рабочем сайте.
+  let stubId = null;
+  async function stubbed(page, answers, session) {
+    if (stubId) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: stubId });
+    stubId = !answers ? null : (await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+      const real = window.fetch, A = ${JSON.stringify(answers)}, s = ${JSON.stringify(session || null)};
+      try { localStorage.clear(); if (s) localStorage.setItem("tandem_office", JSON.stringify(s)); } catch {}
+      window.__sent = {}; window.__answers = A;
+      window.fetch = async (u, o) => {
+        let a = ""; try { a = JSON.parse(o.body).action; } catch {}
+        if (!(a in A)) return real(u, o);
+        __sent[a] = (__sent[a] || 0) + 1;
+        await new Promise((r) => setTimeout(r, 300));
+        return new Response(JSON.stringify(A[a]), { headers: { "content-type": "application/json" } });
+      };
+    })()` })).result.identifier;
+    if (!page) return;
+    await go(page);
+    // Список точек пришёл: до него «Заказы клиентов» с заполненными полями входят сами, и запросов было бы два.
+    await until("!document.getElementById('lpoint') || document.getElementById('lpoint').options.length > 0");
+  }
+  const fill = (fields) => js(`const s = document.getElementById("lpoint");
+    if (s) { s.append(new Option("ZZ", "zz_ui")); s.value = "zz_ui"; }
+    const o = document.getElementById("ownerbox"); if (o) o.hidden = false;
+    for (const [id, v] of Object.entries(${JSON.stringify(fields)})) document.getElementById(id).value = v;
+    window.__sent = {}; return true;`);
+  const sent = (action) => js(`return __sent[${JSON.stringify(action)}] || 0`);
+  async function dblClick(sel) {
+    const [x, y] = await js(`const b = document.querySelector(${JSON.stringify(sel)}); b.scrollIntoView({ block: "center" });
+      const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];`);
+    for (const n of [1, 2]) {
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: n });
+      await sleep(90);
+    }
+    await sleep(900);
+  }
+  async function holdEnter(sel) {   // как на клавиатуре: нажатие, полсекунды тишины, потом повторы 25 раз в секунду
+    await js(`document.querySelector(${JSON.stringify(sel)}).focus(); return true;`);
+    const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+    await send("Input.dispatchKeyEvent", { ...key, type: "rawKeyDown" });
+    await sleep(500);
+    for (let i = 0; i < 25; i++) { await send("Input.dispatchKeyEvent", { ...key, type: "rawKeyDown", autoRepeat: true }); await sleep(40); }
+    await send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+    await sleep(900);
+  }
+  async function onePress(name, action, btn, field, fields) {
+    await fill(fields); await dblClick(btn);
+    const two = await sent(action);
+    await fill(fields); await holdEnter(field);
+    const held = await sent(action);
+    check(name + ": двойной щелчок и удержанный Enter - по одному запросу", two === 1 && held === 1, { "двойной щелчок": two, "Enter": held });
+  }
+  const noCode = { ok: false, error: "Неверный код" }, noPin = { ok: false, error: "bad_credentials", message: "Неверный логин или PIN" };
+  for (const [name, page, action, answer, btn, field, fields] of [
+    ["бэк-офис", "office.html", "office_login", noPin, "#lbtn", "#lpin", { llogin: "zz_ui", lpin: "0000" }],
+    ["склад с телефона", "stock.html", "office_login", noPin, "#lbtn", "#lpin", { llogin: "zz_ui", lpin: "0000" }],
+    ["касса", "kassa.html", "login", noCode, "#lbtn", "#lseller", { lpin: "0000", lseller: "ZZ" }],
+    ["заявка на кухню", "order.html", "login", noCode, "#lbtn", "#lwho", { lpin: "0000", lwho: "ZZ" }],
+    ["заказы клиентов", "zakazy.html", "login", noCode, "#lbtn", "#lwho", { lpin: "0000", lwho: "ZZ" }],
+    ["опт", "opt.html", "opt", { ok: false, error: "Нет доступа" }, "#lbtn", "#lpin", { lpin: "0000" }],
+    ["код обучения", "test.html", "training_info", noCode, "#codebtn", "#code", { code: "zz" }],
+    ["главная, вход точки", "index.html", "login", noCode, "#btn-login", "#lpin", { lpin: "0000" }],
+    ["главная, вход собственника и водителя", "index.html", "login", noCode, "#btn-owner", "#opin", { opin: "0000" }],
+  ]) { await stubbed(page, { [action]: answer }); await onePress(name, action, btn, field, fields); }
+  // Открытая сессия: «Сменить PIN» с неверным текущим PIN (пятая ошибка закрывает все сессии человека) и «Войдите снова».
+  const zzUser = { id: "zz", login: "zz_ui", name: "ZZ", role: "smm", store_ids: [] }, zzSession = { token: "zz-old", user: zzUser, permissions: [], must_change_pin: false };
+  const alive = { office_me: { ok: true, user: zzUser, permissions: [] }, office_login: noPin, office_change_pin: { ok: false, error: "bad_credentials", message: "Неверный текущий PIN" } };
+  await stubbed("office.html", alive, zzSession);
+  await js("document.getElementById('chpin').click(); return true;");
+  await onePress("бэк-офис, «Сменить PIN»", "office_change_pin", "#nbtn", "#npin2", { opin: "0000", npin: "12345", npin2: "12345" });
+  await stubbed("office.html", alive, zzSession);
+  await js("dispatchEvent(new CustomEvent('tandem:unauthorized', { detail: {} })); return true;");
+  await onePress("бэк-офис, «Войдите снова»", "office_login", "#rbtn", "#rpin", { rlogin: "zz_ui", rpin: "0000" });
+
+  console.log("\n== код или сессию сменили, пока страница открыта");
+  // Страницу открыли до выкладки, раздел загрузился после неё: у раздела свой экземпляр api.js со старой сессией.
+  const renew = (other) => js(`
+    const was = ${JSON.stringify(zzSession)}, now = { ...was, token: "zz-new", user: { ...was.user, ...${JSON.stringify(other || {})} } };
+    localStorage.setItem("tandem_office", JSON.stringify(was));
+    const m = await import(new URL("js/office/api.js?v=" + Math.random(), location.href).href); m.session();
+    localStorage.setItem("tandem_office", JSON.stringify(now));
+    let windows = 0; const count = () => windows++; addEventListener("tandem:unauthorized", count);
+    const real = window.fetch, tokens = [];
+    window.fetch = async (u, o) => { const k = JSON.parse(o.body).payload.token; tokens.push(k);
+      return new Response(JSON.stringify(k === "zz-new" ? { ok: true } : { ok: false, error: "unauthorized", message: "Войдите заново" })); };
+    let r; try { r = await m.api("units_list", {}); } finally { window.fetch = real; removeEventListener("tandem:unauthorized", count); localStorage.removeItem("tandem_office"); }
+    return { ok: r.ok, windows, tokens: tokens.join() };`);
+  await stubbed("help.html", {});
+  const same = await renew(), stranger = await renew({ id: "zz2" });
+  check("раздел узнаёт о повторном входе того же человека и не просит войти ещё раз", same.ok === true && same.windows === 0 && same.tokens === "zz-old,zz-new", same);
+  check("чужую сессию с этого же компьютера раздел не берёт", stranger.ok === false && stranger.windows === 1 && stranger.tokens === "zz-old", stranger);
+  // Код собственника и водителя сменили (бэк-офис → «Пользователи»): телефон со старым кодом обязан вернуться на вход, иначе
+  // каждое нажатие считается неверным кодом, и после десяти не пускает и новый.
+  const gone = { ok: false, error: "Нет доступа" }, full = { ok: false, error: "Слишком много неверных кодов. Подождите 5 минут", code: "throttled" };
+  const ownerScreen = async (role, answer) => {
+    await stubbed("index.html", { login: { ok: true, role }, dashboard: answer, realization: answer });
+    await js("document.getElementById('opin').value = '000000'; document.getElementById('btn-owner').click(); return true;");
+    await sleep(1800);
+    return js("const h = (id) => document.getElementById(id).hidden; return { вход: !h('screen-login'), сводка: !h('screen-dash'), развоз: !h('screen-driver'), текст: document.getElementById('oerr').textContent };");
+  };
+  for (const [who, role] of [["собственника", "owner"], ["водителя", "driver"]]) {
+    const v = await ownerScreen(role, gone);
+    check("код " + who + " сменили: страница вернулась на вход и просит код", v.вход && !v.сводка && !v.развоз && /могли сменить/.test(v.текст), v);
+  }
+  // Водителя возвращает посреди записи: после входа дата и клиент в форме новые, поэтому и суммы обязаны быть пустыми.
+  await ownerScreen("driver", { ok: true, clients: [{ id: "zz1", name: "ZZ 1", debt: 0 }, { id: "zz2", name: "ZZ 2", debt: 0 }], recent: [] });
+  const again = await js(`const $ = (id) => document.getElementById(id), was = __answers.realization;
+    $("rclient").value = "zz2"; $("rpaid").value = "5000"; $("rnote").value = "ZZ";
+    __answers.realization = ${JSON.stringify(gone)}; $("rsave").click(); await new Promise((r) => setTimeout(r, 900));
+    const out = !$("screen-login").hidden; __answers.realization = was;
+    $("opin").value = "000001"; $("btn-owner").click(); await new Promise((r) => setTimeout(r, 1500));
+    return { "вернуло на вход": out, "журнал открыт": !$("screen-driver").hidden, "клиент": $("rclient").value, "деньги": $("rpaid").value, "примечание": $("rnote").value, "текст": $("rmsg").textContent };`);
+  check("водитель вошёл заново посреди записи: суммы прежней записи не остались в форме", again["вернуло на вход"] && again["журнал открыт"] && again["деньги"] === "" && again["примечание"] === "" && again["текст"] === "", again);
+  const wait = await ownerScreen("owner", full);
+  check("«подождите 5 минут» из сводки не выкидывает", !wait.вход && wait.сводка, wait);
+  await stubbed(null, null);
+  await js("localStorage.clear(); return true;");
+
+  console.log("\n== экраны без входа");
   await go("index.html");
   check("экран точки: список точек загрузился", await until("document.querySelector('select') && document.querySelector('select').options.length > 2"), null);
   await go("guide.html");

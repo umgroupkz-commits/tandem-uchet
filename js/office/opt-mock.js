@@ -2,7 +2,7 @@
 // лишь в этом режиме). Данные выдуманные и живут до перезагрузки страницы; правила - упрощённо как в миграции 0083
 // (tandem.office_opt) для собственника: решает по долгу сам, может всё. Неизвестное заглушке действие - null: такой
 // запрос уходит на сервер как обычно.
-import { addDays, lineSum } from "../kassa/orders-util.js?v=45";
+import { addDays, lineSum } from "../kassa/orders-util.js?v=46";
 
 const NAME = { hold: "ждёт решения по долгу", new: "новая", accepted: "принята", partial: "частично", shipped: "отгружена", cancelled: "отменена" };
 const PAY = { paid: "оплачено", part: "оплачено частично", debt: "в долг" };

@@ -1,5 +1,5 @@
-import { api, session } from "./api.js?v=45";
-import { el, toast, modal, errText } from "./ui.js?v=45";
+import { api, session, pinMin } from "./api.js?v=46";
+import { el, toast, modal, errText } from "./ui.js?v=46";
 
 const ROLES = { admin: "администратор", owner: "собственник", accountant: "бухгалтер", technologist: "технолог", storekeeper: "кладовщик", smm: "СММ (заявки WhatsApp)", techbuh: "технолог-бухгалтер (ревизии, приходы, перемещения, техкарты)" };
 // Склады — полным списком, с выключенными: склад, закреплённый за пользователем и потом
@@ -31,12 +31,51 @@ async function load() {
   root.append(el("div", { class: "tools" }, el("div", { class: "dim" }, "Один пользователь — одна роль. Кому нужно больше — администратор."),
       el("button", { onclick: () => edit(null) }, "+ Пользователь")),
     el("div", { class: "card", style: "padding:0;overflow:auto" }, t));
+  if (d.codes) root.append(...codesBlock(d.codes));
   // Учебные учётки (0048) настраивает только администратор: сервер отдаёт can_manage_admins по его роли.
   if (canAdmins) {
     const box = el("div", {});
     root.append(box);
     await trainingBlock(box);
   }
+}
+
+// ---------- Коды собственника и водителя (0084) ----------
+// Это не PIN пользователей: коды вводят на телефоне, на главной странице и в опте. Раньше их меняли только в базе.
+// Сам код сервер не отдаёт, только короткий ли он; учебной учётке не отдаёт ничего - блока у неё нет.
+const CODES = [["owner", "Собственник", "сводка по точкам, решения по опту"], ["driver", "Водитель", "развоз и опт"]];
+
+function codesBlock(codes) {
+  const t = el("table");
+  t.append(el("tr", {}, ...["Чей код", "Куда", "Длина", ""].map((h) => el("th", {}, h))));
+  for (const [kind, who, what] of CODES) {
+    t.append(el("tr", {}, el("td", {}, who), el("td", { class: "dim" }, what),
+      el("td", {}, (codes[kind] || {}).short ? el("span", { class: "tag bad" }, "короче 6 цифр") : "от 6 цифр"),
+      el("td", {}, el("button", { class: "link", onclick: () => changeCode(kind, who) }, "сменить код"))));
+  }
+  return [el("h2", { style: "margin-top:18px" }, "Коды собственника и водителя"),
+    el("div", { class: "card", style: "padding:0;overflow:auto" }, t)];
+}
+
+function changeCode(kind, who) {
+  const m = modal("Новый код - " + who.toLowerCase(), { keep: true });
+  // Поле открытое, как у кода точки: его ещё надо запомнить или сообщить водителю.
+  const code = el("input", { inputmode: "numeric", autocomplete: "off", maxlength: "8", placeholder: "6-8 цифр" });
+  const err = el("div", { class: "err" });
+  const go = el("button", { onclick: async () => {
+    err.textContent = "";
+    go.disabled = true;
+    const r = await api("user_code_save", { kind, code: code.value.trim() });
+    go.disabled = false;
+    if (!r.ok) { err.textContent = errText(r); return; }
+    toast("Код сменён"); m.close(); load();
+  } }, "Сменить код");
+  code.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+  m.root.append(el("div", { class: "dim" }, "Прежний код сразу перестанет работать, телефон попросит новый. "
+      + (kind === "owner" ? "Запомните его" : "Сообщите его водителю") + ": здесь код не показывается, его можно только сменить."),
+    el("label", {}, "Новый код"), code, err,
+    el("div", { class: "actions" }, go, el("button", { class: "ghost", onclick: m.cancel }, "Отмена")));
+  setTimeout(() => code.focus(), 0);
 }
 
 // ---------- Обучение (0048): учебные учётки и код обучения ----------
@@ -139,9 +178,18 @@ function edit(u) {
     login: el("input", { value: u ? u.login : "", autocapitalize: "off" }),
     name: el("input", { value: u ? u.name : "" }),
     role: el("select", {}, ...roleList.map(([v, t]) => el("option", { value: v, selected: u ? u.role === v : v === "storekeeper" }, t))),
-    pin: el("input", { type: "password", inputmode: "numeric", placeholder: "не меньше 4 цифр" }),
+    pin: el("input", { type: "password", inputmode: "numeric" }),
     active: el("input", { type: "checkbox", checked: u ? u.active : true }),
   };
+  // 0084: длина PIN - по роли. Подняли роль до такой, где PIN длиннее, - сервер попросит новый PIN при первом входе.
+  const raise = el("div", { class: "dim" });
+  const syncRole = () => {
+    const n = pinMin(f.role.value);
+    f.pin.placeholder = `не меньше ${n} цифр`;
+    raise.textContent = u && !u.training && n > pinMin(u.role) ? `При первом входе программа попросит новый PIN: для этой роли - не меньше ${n} цифр.` : "";
+  };
+  f.role.addEventListener("change", syncRole);
+  syncRole();
   // Закреплённые склады: кладовщик работает только с ними. Раньше «ни одной галочки» значило
   // «все склады»: забыл отметить — сотрудник получал все 29 складов. Теперь «Все склады» выбирают
   // явно, а у нового пользователя по умолчанию «Выбранные».
@@ -190,7 +238,7 @@ function edit(u) {
   m.root.append(ro ? el("div", { class: "warnbox", style: "margin:0 0 6px" }, "Учётные записи администратора меняет только администратор.") : "",
     el("div", { class: "grid2" },
       el("div", {}, el("label", {}, "Логин"), f.login), el("div", {}, el("label", {}, "Имя"), f.name),
-      el("div", {}, el("label", {}, "Роль"), f.role), u ? null : el("div", {}, el("label", {}, "Временный PIN"), f.pin)),
+      el("div", {}, el("label", {}, "Роль"), f.role, raise), u ? null : el("div", {}, el("label", {}, "Временный PIN"), f.pin)),
     el("label", { style: "margin-top:10px" }, "Склады пользователя"),
     el("div", { class: "actions uscope", style: "margin-top:4px;align-items:center" },
       el("label", { class: "chk" }, rAll, " Все склады"), el("label", { class: "chk" }, rSome, " Выбранные"), count),
@@ -216,7 +264,7 @@ function edit(u) {
 // текстом каждому, кто стоит рядом (отложенное замечание подпроекта 1).
 function resetPin(u) {
   const m = modal("Сбросить PIN — " + u.name, { keep: true });
-  const pin = el("input", { type: "password", inputmode: "numeric", autocomplete: "new-password", placeholder: "не меньше 4 цифр" });
+  const pin = el("input", { type: "password", inputmode: "numeric", autocomplete: "new-password", placeholder: `не меньше ${pinMin(u.role)} цифр` });
   const err = el("div", { class: "err" });
   const go = el("button", { onclick: async () => {
     go.disabled = true;

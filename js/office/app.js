@@ -1,6 +1,6 @@
-import { api, session, setSession, can, BUILD } from "./api.js?v=45";
-import { el, toast, errText, modal } from "./ui.js?v=45";
-import { fmtDateTime } from "./inputs.js?v=45";
+import { api, session, setSession, can, pinMin, BUILD } from "./api.js?v=46";
+import { el, toast, errText, modal } from "./ui.js?v=46";
+import { fmtDateTime } from "./inputs.js?v=46";
 
 // Замечания разбирают администратор и собственник (сервер 0044 проверяет роль, а не права раздела:
 // в role_permissions такого раздела нет).
@@ -29,9 +29,11 @@ const $ = (id) => document.getElementById(id);
 let current = null;
 // Вход только что выполнен (а не страница перезагружена с живой сессией): стартовый экран роли.
 let freshLogin = false;
-// Новый PIN: только цифры, не меньше 4; у администратора и собственника — не меньше 6 (сервер проверяет так же).
-const pinMin = () => { const s = session(); return s && s.user && ["admin", "owner"].includes(s.user.role) ? 6 : 4; };
-const pinBad = (pin) => !/^[0-9]+$/.test(pin) || pin.length < pinMin() ? `PIN — только цифры, не меньше ${pinMin()}` : "";
+// Новый PIN: только цифры, длина - по роли (pinMin; сервер проверяет так же).
+const pinBad = (pin) => {
+  const s = session(), n = pinMin(s && s.user && s.user.role);
+  return !/^[0-9]+$/.test(pin) || pin.length < n ? `PIN - только цифры, не меньше ${n}` : "";
+};
 
 // Кнопка «Замечание» живёт в шапке (#fbbtn) и прячется вместе с ней на экранах входа и смены PIN.
 function show(id) {
@@ -40,7 +42,9 @@ function show(id) {
 
 async function doLogin() {
   $("lerr").textContent = "";
+  $("lbtn").disabled = true;
   const r = await api("login", { login: $("llogin").value, pin: $("lpin").value });
+  $("lbtn").disabled = false;
   if (!r.ok) { $("lerr").textContent = errText(r); return; }
   setSession({ token: r.token, user: r.user, permissions: r.permissions, must_change_pin: r.must_change_pin });
   freshLogin = true;
@@ -357,16 +361,19 @@ async function doReloginPin() {
   closeRelogin();
 }
 
+// Enter нажимает кнопку экрана. Пока идёт запрос, она выключена, а удержанная клавиша не считается: одно нажатие - одна
+// попытка. Сервер считает каждый неверный PIN, пятый закрывает вход на 15 минут (0084).
+const onEnter = (id, btn) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) $(btn).click(); });
 $("lbtn").addEventListener("click", doLogin);
-$("lpin").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
+onEnter("lpin", "lbtn");
 $("nbtn").addEventListener("click", doChangePin);
-$("npin2").addEventListener("keydown", (e) => { if (e.key === "Enter") doChangePin(); });
+onEnter("npin2", "nbtn");
 $("ncancel").addEventListener("click", () => show("shell"));
 $("chpin").addEventListener("click", () => showPinChange(true));
 $("rbtn").addEventListener("click", doRelogin);
-$("rpin").addEventListener("keydown", (e) => { if (e.key === "Enter") doRelogin(); });
+onEnter("rpin", "rbtn");
 $("rnbtn").addEventListener("click", doReloginPin);
-$("rnpin2").addEventListener("keydown", (e) => { if (e.key === "Enter") doReloginPin(); });
+onEnter("rnpin2", "rnbtn");
 // «Выйти» сначала забывает сессию на этом компьютере и только потом сообщает серверу:
 // без связи запрос не дойдёт, но на общем компьютере сессия всё равно не останется.
 // Сервер ждём не дольше 3 секунд, чтобы кнопка не висела весь таймаут api().

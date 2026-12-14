@@ -5,8 +5,8 @@
 // (договорённость - миграция 0083). Чистые функции - js/opt/util.js, проверка: node tools/opt-unit.mjs.
 // ?mock=1 - пробный режим: выдуманные ответы из js/opt/mock.js, на сервер ничего не уходит; без ?mock=1 тот модуль
 // не загружается вовсе.
-import { el, uid as newUid } from "../office/ui.js?v=45";
-import * as U from "./util.js?v=45";
+import { el, uid as newUid } from "../office/ui.js?v=46";
+import * as U from "./util.js?v=46";
 
 // Без config.js (не загрузился): на GitHub Pages - тестовая база Supabase, на любом другом адресе - сервер на том же адресе.
 const API = window.TANDEM_API_URL || (/\.github\.io$/.test(location.hostname) ? "https://qeehxcnnuzuwskznhdyg.supabase.co/functions/v1/uchet" : location.origin + "/");
@@ -887,14 +887,14 @@ function mountFeedback() {
 // ---------------------------------------------------------------- запуск
 async function start() {
   $("lbtn").addEventListener("click", doLogin);
-  $("lpin").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
+  $("lpin").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat) $("lbtn").click(); });   // одно нажатие - одна попытка
   $("refresh").addEventListener("click", () => load(false));
   $("logout").addEventListener("click", logout);
   for (const t of Object.keys(TABS)) $("tab-" + t).addEventListener("click", () => setTab(t));
   $("toast").addEventListener("click", () => { $("toast").hidden = true; });
   if (MOCK_ON) {
     $("mockbar").hidden = false;
-    try { MOCK = (await import("./mock.js?v=45")).createMock(); }
+    try { MOCK = (await import("./mock.js?v=46")).createMock(); }
     catch { $("mockbar").textContent = "Пробный режим не загрузился - обновите страницу"; return; }
   }
   mountFeedback();

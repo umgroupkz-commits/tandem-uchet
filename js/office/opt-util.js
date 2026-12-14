@@ -1,7 +1,7 @@
 // Опт (0083): чистые функции раздела «Опт» бэк-офиса - деньги и количество для глаз, недели отчёта, дни доставки,
 // кнопки по статусу заявки, проверка форм «Частично», «Отгрузка» и новой заявки, фасовка и группа из названия,
 // накладная для печати. Без DOM и без сети: их проверяет node tools/opt-office-unit.mjs.
-import * as U from "../kassa/orders-util.js?v=45";
+import * as U from "../kassa/orders-util.js?v=46";
 
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
 const empty = (v) => v === null || v === undefined || v === "";

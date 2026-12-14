@@ -2332,6 +2332,137 @@ SECTIONS.rev_access = async (ctx) => {
   check("доступ: после уборки верный код снова работает и с прежнего адреса", r.ok === true, r);
 };
 
+// Подбор кодов (миграция 0084). Пачка одновременных неверных входов считается вся, замок ставится на пятой ошибке;
+// коды точки при одновременных запросах проверяются ровно десять раз; администратор, собственник и бухгалтеры ставят
+// PIN от 6 цифр; коды собственника и водителя меняются в «Пользователях», от 6 цифр и не «123456».
+// Раздел запирает служебную точку и тестовый логин - замки снимает уборка. Сам код собственника раздел меняет
+// (и возвращает), только если он уже от 6 цифр, то есть на стенде: короткий вернуть было бы нельзя.
+SECTIONS.kody = async (ctx) => {
+  if (!process.env.TANDEM_SERVICE_KEY) { console.log("  пропуск: нужен TANDEM_SERVICE_KEY - без уборки останутся замки"); return; }
+  const t = ctx.token;
+  const pin = process.env.TANDEM_OWNER_PIN || "";
+  const many = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
+  const forb = (x) => x.ok === false && x.error === "forbidden";
+  const bad = (x, re) => x.ok === false && x.error === "validation" && re.test(x.message || "");
+  const user = (login, role, p, more) => call("office_user_save", { token: t, login, name: "ZZ_TEST_" + login, role, pin: p, ...more });
+  await call("test_cleanup", {});   // счётчики адреса - с нуля: пачка ниже тратит 20 попыток из 30
+
+  // 1. вход в бэк-офис: 20 разом (неверные PIN из 5 цифр - с TP не совпадут)
+  let r = await user("zz_test_kod", "storekeeper", TP);
+  const uid = r.id;
+  r = await call("office_login", { login: "zz_test_kod", pin: TP });
+  r = await call("office_change_pin", { token: r.token, pin: TP });
+  check("подбор: подготовка - кладовщик заведён, временный PIN снят", uid && r.ok, r);
+  let rs = await many(20, (i) => call("office_login", { login: "zz_test_kod", pin: String(10000 + i) }));
+  const text = rs[0].message;
+  check("подбор PIN: 20 одновременных неверных входов - у всех один и тот же обычный отказ",
+    rs.every((x) => x.ok === false && x.error === "unauthorized" && x.message === text), rs.find((x) => x.message !== text));
+  r = await call("office_login", { login: "zz_test_kod", pin: TP });
+  check("подбор PIN: пачка сосчитана - вход закрыт, верный PIN получает тот же отказ", r.ok === false && r.message === text, r);
+
+  // 2. то же через открытую сессию: текущий PIN в «Сменить PIN»
+  await call("office_user_reset_pin", { token: t, id: uid, pin: TP });
+  const s = await call("office_login", { login: "zz_test_kod", pin: TP });
+  await call("office_change_pin", { token: s.token, pin: TP });
+  rs = await many(20, (i) => call("office_change_pin", { token: s.token, old_pin: String(10000 + i), pin: TP2 }));
+  check("подбор PIN через сессию: из 20 одновременных сверены ровно 5",
+    rs.filter((x) => x.message === "Неверный текущий PIN").length === 5 && rs.every((x) => x.ok === false), rs.map((x) => x.message));
+  r = await call("office_me", { token: s.token });
+  check("подбор PIN через сессию: сессия закрыта", r.ok === false && r.error === "unauthorized", r);
+  r = await call("office_login", { login: "zz_test_kod", pin: TP });
+  check("подбор PIN через сессию: вход закрыт", r.ok === false && r.message === text, r);
+
+  // 3. код точки: 9 подряд и 40 разом - проверены ровно 10
+  const seen = [];
+  for (let k = 0; k < 3; k++) {
+    await call("test_cleanup", {});
+    const one = [];
+    for (let i = 0; i < 9; i++) one.push(await call("login", { point_id: "zz_test", pin: String(80000 + i) }));
+    rs = await many(40, (i) => call("login", { point_id: "zz_test", pin: String(81000 + i) }));
+    seen.push([...one, ...rs].filter((x) => x.error === "Неверный код").length);
+    check(`коды точки, круг ${k + 1}: остальные получили «подождите»`, rs.every((x) => x.error === "Неверный код" || x.code === "throttled"), rs.find((x) => x.code !== "throttled"));
+  }
+  check("коды точки: при одновременных запросах проверены ровно 10", seen.every((n) => n === 10), seen);
+  await call("test_cleanup", {});
+
+  // 4. длина PIN
+  for (const role of ["admin", "owner", "accountant", "techbuh"]) {
+    r = await user("zz_test_kod_" + role, role, "13579");
+    check(`длина PIN: ${role} с 5 цифрами - отказ`, bad(r, /не меньше 6 цифр/), r);
+  }
+  r = await user("zz_test_kod_sk", "storekeeper", "1357");
+  const skId = r.id;
+  check("длина PIN: кладовщику по-прежнему хватает 4 цифр", r.ok && skId, r);
+  r = await user("zz_test_kod_buh", "accountant", TP);
+  const buhId = r.id;
+  r = await call("office_user_reset_pin", { token: t, id: buhId, pin: "13579" });
+  check("длина PIN: сброс бухгалтеру на 5 цифр - отказ", bad(r, /не меньше 6 цифр/), r);
+  let l = await call("office_login", { login: "zz_test_kod_buh", pin: TP });
+  r = await call("office_change_pin", { token: l.token, pin: "13579" });
+  check("длина PIN: бухгалтер сам на 5 цифр не сменит", bad(r, /не меньше 6 цифр/), r);
+  r = await call("office_change_pin", { token: l.token, pin: TP });
+  check("длина PIN: на 6 цифр - ok", r.ok === true, r);
+  // кладовщика с 4 цифрами сделали бухгалтером: войдёт и сразу задаст PIN заново
+  l = await call("office_login", { login: "zz_test_kod_sk", pin: "1357" });
+  await call("office_change_pin", { token: l.token, pin: "1357" });
+  const rabota = l.token;
+  r = await call("office_user_save", { token: t, id: skId, login: "zz_test_kod_sk", name: "ZZ_TEST_zz_test_kod_sk", role: "accountant" });
+  // «просит новый PIN» - без вопроса о старом: сессия, открытая до подъёма роли, так его сменить не должна
+  l = await call("office_change_pin", { token: rabota, pin: TP });
+  check("длина PIN: роль подняли - прежняя сессия закрыта и PIN не сменит", r.ok && l.ok === false && l.error === "unauthorized", { r, l });
+  l = await call("office_login", { login: "zz_test_kod_sk", pin: "1357" });
+  check("длина PIN: роль подняли до бухгалтера - при входе просит новый PIN", r.ok && l.ok && l.must_change_pin === true, { r, l });
+  r = await call("office_change_pin", { token: l.token, pin: TP });
+  l = await call("office_me", { token: l.token });
+  check("длина PIN: новый PIN задан - бухгалтер работает", r.ok && l.ok && l.must_change_pin === false, { r, l });
+
+  // 5. коды собственника и водителя
+  const code = (p, token = t) => call("office_user_code_save", { token, ...p });
+  r = await call("office_users_list", { token: t });
+  check("коды: администратор видит, короткие ли коды собственника и водителя",
+    r.ok && r.codes && typeof r.codes.owner.short === "boolean" && typeof r.codes.driver.short === "boolean", r.codes);
+  check("коды: самих кодов в ответе нет", r.ok && !JSON.stringify(r.codes || {}).match(/[0-9]{4}/), r.codes);
+  for (const [c, re, why] of [["1357", /от 6 до 8 цифр/, "4 цифры"], ["135790246", /от 6 до 8 цифр/, "9 цифр"], ["13579a", /от 6 до 8 цифр/, "буква"],
+    ["123456", /слишком прост/i, "подряд"], ["876543", /слишком прост/i, "подряд назад"], ["777777", /слишком прост/i, "одна цифра"]]) {
+    r = await code({ kind: "owner", code: c });
+    check(`коды: ${why} - отказ`, bad(r, re), r);
+  }
+  r = await code({ kind: "kassa", code: "135790" });
+  check("коды: чужой вид кода - отказ", r.ok === false && r.error === "validation", r);
+  await user("zz_test_kod_sk2", "storekeeper", TP);
+  l = await call("office_login", { login: "zz_test_kod_sk2", pin: TP });
+  await call("office_change_pin", { token: l.token, pin: TP });
+  r = await code({ kind: "owner", code: "135790" }, l.token);
+  check("коды: кладовщик код собственника не меняет - forbidden", forb(r), r);
+  await user("zz_test_kod_tr", "owner", TP, { training: true });
+  l = await call("office_login", { login: "zz_test_kod_tr", pin: TP });
+  r = await code({ kind: "owner", code: "135790" }, l.token);
+  check("коды: учебный собственник код не меняет - forbidden", forb(r), r);
+  r = await call("office_users_list", { token: l.token });
+  check("коды: учебному собственнику про коды ничего не показано", r.ok && !r.codes, r.codes);
+
+  if (!/^[0-9]{6,8}$/.test(pin)) { console.log("  пропуск самой смены: код собственника этой базы короче 6 цифр или не задан"); return; }
+  let fresh = rnd6(); while (fresh === pin || /^(.)\1+$/.test(fresh) || "0123456789012345678998765432109876543210".includes(fresh)) fresh = rnd6();
+  await user("zz_test_kod_own", "owner", TP);
+  l = await call("office_login", { login: "zz_test_kod_own", pin: TP });
+  await call("office_change_pin", { token: l.token, pin: TP });
+  try {
+    r = await code({ kind: "owner", code: fresh }, l.token);
+    check("коды: собственник сменил свой код", r.ok === true, r);
+    r = await call("login", { pin: fresh });
+    check("коды: новый код открывает сводку", r.ok && r.role === "owner", r);
+    r = await call("login", { pin });
+    check("коды: прежний код больше не подходит", r.ok === false && r.error === "Неверный код", r);
+    r = await code({ kind: "driver", code: fresh });
+    check("коды: водителю тот же код, что у собственника, - отказ", bad(r, /занят/), r);
+  } finally {
+    r = await code({ kind: "owner", code: pin });
+    check("коды: код собственника возвращён", r.ok === true, r);
+  }
+  r = await call("login", { pin });
+  check("коды: и снова открывает сводку", r.ok && r.role === "owner", r);
+};
+
 // Ревизия 22.11.2026, участок «Обучение, памятки и тексты»: учатся только в тестовой базе (GitHub Pages и стенды на
 // localhost/127.0.0.1), на рабочем адресе - заглушка, уроки не идут, ссылки обучения скрыты; сведения замечания - с
 // базой и адресом; окно замечания выше карточки урока; тексты - без длинных тире. Без браузера: js/tour.js и
