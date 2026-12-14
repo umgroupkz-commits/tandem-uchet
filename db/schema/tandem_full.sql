@@ -1,5 +1,5 @@
 -- Полный снимок схемы учёта Тандем KZ (схема tandem + функции public.tandem_*).
--- Снят из боевой базы каталогом PostgreSQL 2026-12-11 запросом db/schema/snapshot-query.sql
+-- Снят из боевой базы каталогом PostgreSQL 2026-12-14 запросом db/schema/snapshot-query.sql
 -- и собран tools/build-schema-snapshot.mjs. Данных не содержит.
 -- Назначение: поднять пустую базу на собственном сервере одной командой
 --   psql -v ON_ERROR_STOP=1 -f db/schema/tandem_full.sql
@@ -1523,6 +1523,8 @@ declare
   v_point_ok boolean := false;   -- верный код присланной активной точки
   v_staff    boolean := false;   -- верный код собственника или водителя
   v_train_ok boolean := false;   -- 0048: верный учебный код сводки (training_owner_pin)
+  v_known    boolean := false;   -- 0085: вход заперт, но с этого устройства этим кодом уже входили
+  v_dev      text;               -- 0085: новое значение куки устройства
 begin
   if action like 'office\_%' then
     -- Токен текущей сессии — в настройку транзакции: триггер смены PIN закроет все сессии
@@ -1588,8 +1590,24 @@ begin
   end if;
   -- 1) ключ запроса: 10 за 5 минут. С 0068 - раньше порога по адресу: у запертой точки один ответ на любой код,
   -- верный он или нет.
-  if not v_svc_ok and (select count(*) from tandem.pin_failures f where f.key = v_key and f.at > now() - interval '5 minutes') >= 10 then
-    return v_busy;
+  -- 0085: каждый замок (1-3) сначала спрашивает, узнанное ли это устройство (tandem.device_known): ему чужие ошибки не мешают.
+  if not v_svc_ok and tandem.pin_key_full(v_key) then
+    v_known := tandem.device_known(payload->>'_dev', v_pin, v_point_ok or v_staff);
+    if not v_known then
+      return v_busy;
+    end if;
+  end if;
+  -- 0084: очередь (см. tandem.pin_turn). Одновременные запросы не видели ошибок друг друга, и пачка проверяла больше
+  -- десяти кодов. После очереди ключ сверяется ещё раз, и все счётчики ниже точные. Запертый ключ отвечает выше, без
+  -- очереди: поток неверных кодов её не забивает.
+  if not v_service and v_pin <> '' and not v_known then
+    perform tandem.pin_turn(v_point_ok or v_staff);
+    if tandem.pin_key_full(v_key) then
+      v_known := tandem.device_known(payload->>'_dev', v_pin, v_point_ok or v_staff);
+      if not v_known then
+        return v_busy;
+      end if;
+    end if;
   end if;
   -- 2) адрес клиента: 30 неверных за 10 минут. Верный служебный ключ и верный код присланной активной
   -- точки проходят: общий адрес (мобильный CGNAT, NAT офиса) не запирает точку и уборку дымового теста.
@@ -1598,11 +1616,14 @@ begin
   -- Перебор теперь упирается в замок точки: 10 за 5 минут. Код собственника и водителя здесь не пишется - их
   -- верный код получает тот же отказ, подсказки нет. Общего порога на всю сеть нет: он позволял анонимно
   -- запереть все точки, в том числе с верным кодом.
-  if not v_svc_ok and not v_point_ok and tandem.pin_ip_blocked(v_ip) then
-    if not v_service and v_pin <> '' and v_key <> '-' and not v_staff then
-      insert into tandem.pin_failures (key, ip) values (v_key, v_ip), ('master', v_ip);
+  if not v_svc_ok and not v_point_ok and not v_known and tandem.pin_ip_blocked(v_ip) then
+    v_known := tandem.device_known(payload->>'_dev', v_pin, v_staff);
+    if not v_known then
+      if not v_service and v_pin <> '' and v_key <> '-' and not v_staff then
+        insert into tandem.pin_failures (key, ip) values (v_key, v_ip), ('master', v_ip);
+      end if;
+      return jsonb_build_object('ok', false, 'error', 'Слишком много неверных кодов с этого адреса. Подождите 10 минут', 'code', 'throttled');
     end if;
-    return jsonb_build_object('ok', false, 'error', 'Слишком много неверных кодов с этого адреса. Подождите 10 минут', 'code', 'throttled');
   end if;
   -- 3) 'master' — все неверные коды сети: любой из них мог быть попыткой кода собственника или водителя,
   -- и разнести перебор по ключам точек больше нельзя. Пока он заперт, проходит только верный код
@@ -1610,12 +1631,15 @@ begin
   -- Неверный код точки при этом засчитывается её ключу — иначе замок дал бы перебирать коды точек даром.
   -- Верный код собственника или водителя (раскрытие отчёта точки в уже открытой сводке) неудачей не
   -- считается: иначе обычные клики собственника запирали бы точку и продлевали сам замок.
-  if not v_service and not v_point_ok
+  if not v_service and not v_point_ok and not v_known
      and (select count(*) from tandem.pin_failures f where f.key = 'master' and f.at > now() - interval '5 minutes') >= 10 then
-    if v_pin <> '' and v_key <> '-' and not v_staff then
-      insert into tandem.pin_failures (key, ip) values (v_key, v_ip), ('master', v_ip);
+    v_known := tandem.device_known(payload->>'_dev', v_pin, v_staff);
+    if not v_known then
+      if v_pin <> '' and v_key <> '-' and not v_staff then
+        insert into tandem.pin_failures (key, ip) values (v_key, v_ip), ('master', v_ip);
+      end if;
+      return v_busy;
     end if;
-    return v_busy;
   end if;
 
   if v_service then
@@ -1678,6 +1702,14 @@ begin
           or (v_res->>'error' = 'forbidden' and v_res->>'message' = 'Нет доступа')) then
     insert into tandem.pin_failures (key, ip) values (v_key, v_ip), ('master', v_ip);
     delete from tandem.pin_failures where at < now() - interval '1 day';
+  end if;
+  -- 0085: верный код с нового устройства - отдать пропуск. Просит его только прокси (payload._dev): он кладёт значение в
+  -- куку и убирает из ответа.
+  if (v_point_ok or v_staff) and payload ? '_dev' and (v_res->>'ok') = 'true' then
+    v_dev := tandem.device_add(payload->>'_dev', v_pin);
+    if v_dev is not null then
+      v_res := v_res || jsonb_build_object('_dev', v_dev);
+    end if;
   end if;
   return v_res;
 end $function$
@@ -2064,8 +2096,15 @@ declare
 begin
   if action = 'login' then
     v_pin := coalesce(payload->>'pin','');
+    -- 0084: пауза - до замка строки и всем одинаково. Под замком паузы складывались в очередь: пачка неверных входов
+    -- держала соединения сервера секундами, и кассы ждали.
+    perform pg_sleep(0.3);
+    -- 0084: строка заперта до конца запроса, одновременные входы под одним логином считаются по очереди. Раньше каждый
+    -- писал «прежнее число + 1», и пачка засчитывалась как одна ошибка. Записи, которые на пользователя только
+    -- ссылаются (сессии, движения), такой замок не задерживает.
     select * into v_user from tandem.users
-      where login = lower(btrim(coalesce(payload->>'login',''))) and active;
+      where login = lower(btrim(coalesce(payload->>'login',''))) and active
+      for no key update;
 
     -- crypt считается всегда, отдельными операторами: если сложить всё в одно
     -- выражение, Postgres вправе оборвать вычисление на первом false, и ответ
@@ -2081,7 +2120,9 @@ begin
     -- блокировка не мешала узнать PIN по тексту ответа. Отдельный ответ «заблокирован»
     -- подтверждал бы существование логина. Поэтому про блокировку сказано в самом тексте ошибки.
     if v_user.id is not null and v_user.locked_until > now() then
-      perform pg_sleep(0.3);
+      -- 0084: под замком считается каждая попытка, верный PIN или нет: счётчик показывает размах подбора, а время
+      -- ответа ничего не подсказывает. Срок замка при этом не продлевается.
+      update tandem.users set failed_attempts = failed_attempts + 1 where id = v_user.id;
       return tandem.err('unauthorized', 'Неверный логин или PIN. После пяти ошибок подряд вход закрывается на 15 минут');
     end if;
 
@@ -2094,8 +2135,7 @@ begin
           failed_attempts = v_attempts,
           locked_until = case when v_attempts >= 5 then now() + interval '15 minutes' else null end
         where id = v_user.id;
-      end if;
-      perform pg_sleep(0.3);
+      end if;   -- 0084: пауза была здесь, под замком строки
       return tandem.err('unauthorized', 'Неверный логин или PIN. После пяти ошибок подряд вход закрывается на 15 минут');
     end if;
 
@@ -2134,11 +2174,8 @@ begin
       return tandem.err('forbidden', 'У учебной учётной записи PIN не меняется: он показан в обучалке');
     end if;
     v_pin := coalesce(payload->>'pin','');
-    if length(v_pin) < 4 or v_pin !~ '^[0-9]+$' then
-      return tandem.err('validation', 'PIN — не меньше 4 цифр');
-    end if;
-    if v_user.role in ('admin', 'owner') and length(v_pin) < 6 then
-      return tandem.err('validation', 'PIN администратора и собственника — не меньше 6 цифр');
+    if tandem.pin_bad(v_user.role, v_pin) is not null then   -- 0084: длина - по роли
+      return tandem.err('validation', tandem.pin_bad(v_user.role, v_pin));
     end if;
     -- Текущий PIN спрашивается всегда, кроме первого входа с временным: оставленная открытой сессия
     -- или утёкший токен не должны уводить учётную запись навсегда. Подбор текущего PIN через сессию
@@ -2146,6 +2183,14 @@ begin
     if not v_user.must_change_pin then
       if coalesce(payload->>'old_pin', '') = '' then
         return tandem.err('validation', 'Введите текущий PIN');
+      end if;
+      -- 0084: как у входа - пауза до замка строки, счёт под замком. Сессия сверяется заново: пятая ошибка её закрыла,
+      -- и остальным запросам той же пачки PIN уже не проверяется.
+      perform pg_sleep(0.3);
+      perform 1 from tandem.users where id = v_user.id for no key update;
+      v_user := tandem.office_session(v_token);
+      if v_user.id is null then
+        return tandem.err('unauthorized', 'Войдите заново');
       end if;
       if crypt(payload->>'old_pin', v_user.pin_hash) <> v_user.pin_hash then
         -- Счёт — как у входа (храповик): после истёкшего замка начинается заново. Иначе посторонний,
@@ -2158,8 +2203,7 @@ begin
          where id = v_user.id;
         if v_attempts >= 5 then
           delete from tandem.sessions where user_id = v_user.id;
-        end if;
-        perform pg_sleep(0.3);
+        end if;   -- 0084: пауза была здесь, под замком строки
         return tandem.err('validation', 'Неверный текущий PIN');
       end if;
     end if;
@@ -4055,6 +4099,79 @@ AS $function$
   select case when v ~ '^[=+@\t\r-]' then '''' || v else v end
     from (select replace(regexp_replace(coalesce(p, ''), '[\r\n]+', ' ', 'g'), ';', ',') as v) x
 $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.device_add(p_dev text, p_pin text)
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public', 'extensions'
+AS $function$
+declare
+  v_dev    text[] := string_to_array(p_dev, '.');
+  v_passes text[];
+  v_id     text := v_dev[1];
+begin
+  if coalesce(tandem.device_pass(v_id, p_pin) = any (v_dev[2:]), false) then return null; end if;
+  v_passes := tandem.device_passes(p_dev);
+  if cardinality(v_passes) = 0 then v_id := encode(gen_random_bytes(8), 'hex'); end if;
+  return array_to_string((array[v_id, tandem.device_pass(v_id, p_pin)] || v_passes)[1:7], '.');   -- не больше шести кодов
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.device_known(p_dev text, p_pin text, p_right boolean)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public'
+AS $function$
+declare
+  v_passes text[] := tandem.device_passes(p_dev);
+  v_id     text := split_part(p_dev, '.', 1);
+  v_key    text := 'dev:' || v_id;
+  v_hit    boolean;
+begin
+  if coalesce(p_pin, '') = '' or cardinality(v_passes) = 0 or tandem.pin_key_full(v_key) then return false; end if;
+  v_hit := coalesce(p_right, false) and tandem.device_pass(v_id, p_pin) = any (v_passes);
+  perform tandem.pin_turn(v_hit);
+  if tandem.pin_key_full(v_key) then return false; end if;
+  if not v_hit then
+    insert into tandem.pin_failures (key) values (v_key);
+  end if;
+  return v_hit;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.device_pass(p_id text, p_pin text)
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public', 'extensions'
+AS $function$
+declare v_key text;
+begin
+  select value into v_key from tandem.settings where key = 'device_key';
+  if v_key is null then
+    insert into tandem.settings (key, value) values ('device_key', encode(gen_random_bytes(32), 'hex')) on conflict (key) do nothing;
+    select value into v_key from tandem.settings where key = 'device_key';
+  end if;
+  return substr(encode(hmac(p_id || ':' || p_pin, v_key, 'sha256'), 'hex'), 1, 32);
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.device_passes(p_dev text)
+ RETURNS text[]
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public'
+AS $function$
+declare v_dev text[] := string_to_array(p_dev, '.');
+begin
+  if coalesce(cardinality(v_dev), 0) < 2 then return '{}'; end if;
+  return array(
+    select t.pass from unnest(v_dev[2:]) with ordinality t(pass, n)
+     where t.pass in (
+       select tandem.device_pass(v_dev[1], c.code)
+         from (select pin from tandem.points where active
+               union select value from tandem.settings where key in ('owner_pin', 'driver_pin', 'training_owner_pin')) c(code))
+     order by t.n);
+end $function$
 ;
 
 CREATE OR REPLACE FUNCTION tandem.doc_consume_plan(p_doc uuid)
@@ -8676,7 +8793,9 @@ begin
                 where not v_user.training or training),   -- 0068: учебной учётке - только учебные
       'roles', jsonb_build_array('admin','owner','accountant','technologist','storekeeper','smm','techbuh') /* 0072 */,
       -- U: может ли смотрящий заводить и менять администраторов (форма прячет роль «admin» и кнопки)
-      'can_manage_admins', v_user.role = 'admin');
+      'can_manage_admins', v_user.role = 'admin')
+      -- 0084: короткие ли коды собственника и водителя (самих кодов нет); учебной учётке - ничего
+      || case when v_user.training then '{}'::jsonb else jsonb_build_object('codes', tandem.staff_codes()) end;
   end if;
 
   if action = 'user_save' then
@@ -8720,8 +8839,8 @@ begin
       return tandem.err('validation', 'Такой логин уже есть');
     end if;
     if v_id is null then
-      if v_pin is null or length(v_pin) < 4 or v_pin !~ '^[0-9]+$' then
-        return tandem.err('validation', 'PIN — не меньше 4 цифр');
+      if tandem.pin_bad(v_role, v_pin) is not null then   -- 0084: длина - по роли, у временного PIN тоже
+        return tandem.err('validation', tandem.pin_bad(v_role, v_pin));
       end if;
       insert into tandem.users (login, name, role, pin_hash, must_change_pin, active, training)
         values (v_login, v_name, v_role, crypt(v_pin, gen_salt('bf')), not coalesce(v_train, false),
@@ -8739,7 +8858,11 @@ begin
       update tandem.users set login = v_login, name = v_name, role = v_role,
         active = coalesce((payload->>'active')::boolean, active),
         training = coalesce(v_train, training),
-        must_change_pin = case when v_train then false else must_change_pin end where id = v_id;
+        -- 0084: роль подняли до той, где PIN длиннее. Длину нынешнего PIN по хэшу не узнать, поэтому при первом входе
+        -- программа просит новый. У учебной учётки PIN не меняется.
+        must_change_pin = case when coalesce(v_train, training) then false
+                               when tandem.pin_min(v_role) > tandem.pin_min(role) then true
+                               else must_change_pin end where id = v_id;
       if not found then return tandem.err('not_found', 'Пользователь не найден'); end if;
       if not coalesce((payload->>'active')::boolean, true) then
         delete from tandem.sessions where user_id = v_id;
@@ -8766,7 +8889,8 @@ begin
     if v_user.role <> 'admin' and exists (select 1 from tandem.users where id = v_id and role = 'admin') then
       return tandem.err('forbidden', 'Учётные записи администратора меняет только администратор');
     end if;
-    if length(v_pin) < 4 or v_pin !~ '^[0-9]+$' then return tandem.err('validation', 'PIN — не меньше 4 цифр'); end if;
+    select role into v_role from tandem.users where id = v_id;   -- 0084: длина - по роли того, кому сбрасывают
+    if tandem.pin_bad(v_role, v_pin) is not null then return tandem.err('validation', tandem.pin_bad(v_role, v_pin)); end if;
     -- 0048: учебной учётке временный PIN не ставится (сменить его она не может), а новый PIN сразу
     -- показывается в обучалке
     update tandem.users set pin_hash = crypt(v_pin, gen_salt('bf')), must_change_pin = not training,
@@ -8781,6 +8905,11 @@ begin
        where key = 'training_creds';
     end if;
     return jsonb_build_object('ok', true, 'training', v_train);
+  end if;
+
+  -- 0084: код собственника и водителя. Право - как на весь раздел: администратор и собственник, учебным - нет.
+  if action = 'user_code_save' then
+    return tandem.staff_code_save(payload);
   end if;
 
   return tandem.err('unknown_action', 'Неизвестное действие: ' || action);
@@ -9763,7 +9892,8 @@ AS $function$
           'name', coalesce(p.name, case
             when f.key = 'service' then 'служебный ключ'
             when f.key = '-' then 'вход без точки (собственник, водитель)'
-            when f.key = 'master' then 'все неверные коды точек, собственника и водителя вместе: после 10 ошибок за 5 минут вход собственника и водителя закрывается на 5 минут'
+            when f.key = 'master' then 'все неверные коды точек, собственника и водителя вместе: после 10 ошибок за 5 минут вход собственника и водителя с новых устройств закрывается на 5 минут'
+            when f.key like 'dev:%' then 'попытки во время замка с устройства, где раньше входили верным кодом'
             when f.key like 'office:%' then 'бэк-офис, логин «' || substr(f.key, 8) || '»'
             when f.key = 'training' then 'код обучения (страница обучения)'
             else f.key end))
@@ -9797,6 +9927,19 @@ AS $function$
 $function$
 ;
 
+CREATE OR REPLACE FUNCTION tandem.pin_bad(p_role text, p_pin text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select case
+    when coalesce(p_pin, '') ~ '^[0-9]+$' and length(p_pin) >= tandem.pin_min(p_role) then null
+    when tandem.pin_min(p_role) = 6 then 'PIN администратора, собственника и бухгалтера - не меньше 6 цифр'
+    else 'PIN - не меньше 4 цифр' end
+$function$
+;
+
 CREATE OR REPLACE FUNCTION tandem.pin_ip_blocked(p_ip text)
  RETURNS boolean
  LANGUAGE sql
@@ -9807,6 +9950,42 @@ AS $function$
      and (select count(*) from tandem.pin_failures
            where ip = p_ip and key <> 'master' and at > now() - interval '10 minutes') >= 30
 $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.pin_key_full(p_key text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select count(*) >= 10 from tandem.pin_failures where key = p_key and at > now() - interval '5 minutes'
+$function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.pin_min(p_role text)
+ RETURNS integer
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select case when p_role in ('admin', 'owner', 'accountant', 'techbuh') then 6 else 4 end
+$function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.pin_turn(p_known boolean)
+ RETURNS void
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if not coalesce(p_known, false) then
+    perform pg_advisory_xact_lock(hashtext('tandem.pin_failures'));
+    return;
+  end if;
+  begin
+    perform pg_advisory_xact_lock_shared(hashtext('tandem.pin_failures'));
+    raise exception 'очередь пройдена' using errcode = 'TT084';
+  exception when sqlstate 'TT084' then null;
+  end;
+end $function$
 ;
 
 CREATE OR REPLACE FUNCTION tandem.point_menu_ok(p_point text, p_code text)
@@ -10566,6 +10745,56 @@ CREATE OR REPLACE FUNCTION tandem.setting(p_key text, p_default text DEFAULT NUL
  SET search_path TO 'tandem', 'public'
 AS $function$
   select coalesce((select nullif(value, '') from tandem.settings where key = p_key), p_default)
+$function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.settings_code_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if tg_op = 'UPDATE' and new.key = old.key and new.value is not distinct from old.value then return new; end if;
+  if length(new.value) < 6 then
+    raise exception 'Код собственника и водителя - не короче 6 знаков' using errcode = 'check_violation';
+  end if;
+  return new;
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.staff_code_save(payload jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO 'tandem', 'public'
+AS $function$
+declare
+  v_key  text := case payload->>'kind' when 'owner' then 'owner_pin' when 'driver' then 'driver_pin' end;
+  v_code text := btrim(coalesce(payload->>'code', ''));
+begin
+  if v_key is null then return tandem.err('validation', 'Выберите, чей код меняете'); end if;
+  if v_code !~ '^[0-9]{6,8}$' then return tandem.err('validation', 'Код - от 6 до 8 цифр'); end if;
+  if replace(v_code, left(v_code, 1), '') = '' or position(v_code in '01234567890') > 0 or position(v_code in '09876543210') > 0 then
+    return tandem.err('validation', 'Слишком простой код: не берите цифры подряд или одну и ту же цифру');
+  end if;
+  -- Занятость - последней, как у кода точки (store_point_save): вход на экран точки сначала сверяет код собственника
+  -- и водителя, и совпадение открыло бы чужую роль.
+  if exists (select 1 from tandem.settings where key in ('owner_pin', 'driver_pin', 'training_owner_pin') and key <> v_key and value = v_code)
+     or exists (select 1 from tandem.points where pin = v_code) then
+    return tandem.err('validation', 'Этот код уже занят - придумайте другой');
+  end if;
+  insert into tandem.settings (key, value) values (v_key, v_code) on conflict (key) do update set value = excluded.value;
+  return jsonb_build_object('ok', true);
+end $function$
+;
+
+CREATE OR REPLACE FUNCTION tandem.staff_codes()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'tandem', 'public'
+AS $function$
+  select jsonb_object_agg(k.kind, jsonb_build_object('short', coalesce(length(s.value), 0) < 6))
+    from (values ('owner', 'owner_pin'), ('driver', 'driver_pin')) k(kind, key)
+    left join tandem.settings s on s.key = k.key
 $function$
 ;
 
@@ -11932,6 +12161,7 @@ create or replace view tandem.v_daily as
 
 
 -- ---------------------------------------------------------------- триггеры
+CREATE TRIGGER settings_code_guard BEFORE INSERT OR UPDATE ON tandem.settings FOR EACH ROW WHEN ((new.key = ANY (ARRAY['owner_pin'::text, 'driver_pin'::text]))) EXECUTE FUNCTION tandem.settings_code_guard();
 CREATE TRIGGER users_pin_sessions AFTER UPDATE OF pin_hash ON tandem.users FOR EACH ROW EXECUTE FUNCTION tandem.users_pin_sessions();
 CREATE TRIGGER users_role_sessions AFTER UPDATE OF role ON tandem.users FOR EACH ROW EXECUTE FUNCTION tandem.users_role_sessions();
 
