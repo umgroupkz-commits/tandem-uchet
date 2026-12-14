@@ -40,8 +40,17 @@ async function gate(action, payload) {
   return q.rows[0].r;
 }
 
+// 0085: узнанное устройство. На верный код гейт отдаёт значение куки (номер устройства и пропуска), и чужие неверные коды
+// этому устройству больше не мешают (db/migrations/0085_device_pass.sql). Что внутри, решает база, прокси только хранит:
+// скриптам страницы и другим сайтам кука не видна.
+const devRead = (req) => (/(?:^|;\s*)uchet_dev=([0-9a-f.]{1,256})(?=;|$)/.exec(String(req.headers.cookie || "")) || [])[1] || "";
+const devCookie = (req, dev) => {
+  if (!dev) return {};
+  const https = String(req.headers["x-forwarded-proto"] || "").split(",").pop().trim() === "https";
+  return { "set-cookie": "uchet_dev=" + dev + "; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict" + (https ? "; Secure" : "") };
+};
+
 const fiscalDeps = {
-  gate,
   store: async (point, uid, op, ok, data, error) => (await pool.query(
     "select public.tandem_fiscal_store($1, $2::uuid, $3, $4, $5::jsonb, $6) as r", [point, uid, op, ok, data == null ? null : JSON.stringify(data), error])).rows[0].r,
   config: async () => process.env,
@@ -144,11 +153,20 @@ const server = http.createServer(async (req, res) => {
     const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
     const fromHeader = process.env.CLIENT_IP_HEADER === "x-forwarded-for" ? xff[xff.length - 1] : req.headers["x-real-ip"];
     payload._ip = String(fromHeader || req.socket.remoteAddress || "").slice(0, 64) || null;
+    // Узнанное устройство - только из куки; присланный клиентом _dev перезаписывается. Новое значение из ответа гейта
+    // уходит в куку, а не в тело ответа.
+    payload._dev = devRead(req);
+    let dev = "";
+    const gateDev = async (a, p) => {
+      const r = await gate(a, p);
+      if (r && r._dev) { dev = r._dev; delete r._dev; }
+      return r;
+    };
     try {
       // 0053: фискальные действия кассы (Webkassa) - как в Edge Function uchet; настройки Webkassa - переменные
       // окружения WEBKASSA_* этого прокси.
-      if (FISCAL_ACTIONS.has(action)) return send(res, 200, await handleFiscal(action, payload, fiscalDeps));
-      send(res, 200, await gate(action, payload));
+      const out = FISCAL_ACTIONS.has(action) ? await handleFiscal(action, payload, { ...fiscalDeps, gate: gateDev }) : await gateDev(action, payload);
+      send(res, 200, out, devCookie(req, dev));
     } catch (e) {
       // Текст ошибки базы - только в журнал сервера (docker compose logs uchet-proxy): снаружи по нему видно устройство базы
       console.error(action, e.message);

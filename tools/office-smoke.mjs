@@ -1443,6 +1443,109 @@ SECTIONS.nazvanie = async (ctx) => {
   check("название: очистили - на кассе снова прежнее", m.name.startsWith(BASE) && !("name2" in m), m);
 };
 
+// Узнавание устройства (миграция 0085): неверные коды запирают точку для чужих, а касса, где этим самым кодом уже
+// входили, работает. Доказательство - кука, её ставит прокси своего сервера. Подбирать с такого устройства тоже нельзя:
+// попытки во время замка считаются ему самому, десять за 5 минут. На тестовой базе экраны и сервер на разных адресах,
+// куки туда не ходят: раздел пропускается.
+SECTIONS.device = async () => {
+  const pin = process.env.TANDEM_OWNER_PIN || "", dpin = process.env.TANDEM_DRIVER_PIN || "";
+  if (/supabase\.co/.test(UCHET)) { console.log("  пропуск: на тестовой базе куки не ходят (экраны и сервер на разных адресах)"); return; }
+  if (!pin || !process.env.TANDEM_SERVICE_KEY) { console.log("  пропуск: нужны TANDEM_OWNER_PIN и TANDEM_SERVICE_KEY"); return; }
+  // Устройство: помнит куку, как браузер. set - что прислал прокси в последнем ответе, id - номер устройства.
+  const device = (cookie = "") => {
+    const d = { cookie, set: [] };
+    d.call = async (action, payload) => {
+      const r = await fetch(UCHET, { method: "POST", headers: { "content-type": "application/json", ...(d.cookie ? { cookie: d.cookie } : {}) },
+        body: JSON.stringify({ action, payload }) });
+      d.set = r.headers.getSetCookie();
+      if (d.set.length) d.cookie = d.set[0].split(";")[0];
+      return await r.json();
+    };
+    d.id = () => (d.cookie.split("=")[1] || "").split(".")[0];
+    return d;
+  };
+  const report = { point_id: "zz_test", date: "2020-01-01" };
+  await call("test_cleanup", {});
+  try {
+    const own = device();
+    let r = await own.call("get_report", { pin, ...report });
+    const set = own.set[0] || "";
+    check("устройство: верный код - прокси ставит куку", r.ok === true && own.set.length === 1 && /^uchet_dev=[0-9a-f]{16}\.[0-9a-f]{32};/.test(set), { r: r.ok, set: own.set.length });
+    check("устройство: кука закрыта от скриптов и чужих сайтов, живёт год", /; HttpOnly/i.test(set) && /; SameSite=Strict/i.test(set) && /; Path=\//i.test(set)
+      && Number((/Max-Age=(\d+)/i.exec(set) || [])[1]) >= 31536000, set.replace(/=[0-9a-f.]+/, "=…"));
+    check("устройство: пропуска и самого кода в ответе и куке нет", !("_dev" in r) && !set.includes(pin), { body: "_dev" in r });
+    await own.call("get_report", { pin, ...report });
+    check("устройство: узнанному куку заново не шлют", own.cookie !== "" && own.set.length === 0, own.set.length);
+    const fresh = device();
+    r = await fresh.call("get_report", { pin: "000000", ...report });
+    check("устройство: за неверный код куки нет", r.ok === false && fresh.set.length === 0, { r, set: fresh.set.length });
+    const second = device(), rush = device();   // ещё два телефона собственника
+    await second.call("get_report", { pin, ...report });
+    await rush.call("get_report", { pin, ...report });
+    check("устройство: у каждого свой номер", own.id() !== "" && new Set([own.id(), second.id(), rush.id()]).size === 3);
+
+    const bad = device();
+    for (let i = 1; i < 10; i++) r = await bad.call("login", { pin: "0000" + i, point_id: "zz_test" });
+    r = await bad.call("login", { pin: "00011", point_id: "zz_test" });
+    check("устройство: чужие неверные коды заперли точку", r.ok === false && r.code === "throttled", r);
+
+    const other = device();
+    r = await other.call("get_report", { pin, ...report });
+    check("устройство: замок, верный код с незнакомого устройства - отказ, и куки нет", r.ok === false && r.code === "throttled" && other.set.length === 0, { r, set: other.set.length });
+    r = await own.call("get_report", { pin, ...report });
+    check("устройство: замок, а устройство, где этим кодом уже входили, работает", r.ok === true, r);
+    r = await own.call("login", { pin });
+    check("устройство: общий замок кодов - собственник со своего телефона входит", r.ok === true && r.role === "owner", r);
+    r = await device().call("login", { pin });
+    check("устройство: общий замок кодов - с незнакомого телефона отказ", r.ok === false && r.code === "throttled", r);
+    r = await own.call("get_report", { pin: "00012", ...report });
+    check("устройство: неверный код с узнанного устройства - тот же отказ", r.ok === false && r.code === "throttled", r);
+    const zero = "0".repeat(16);
+    r = await device("uchet_dev=" + zero + "." + "0".repeat(32)).call("get_report", { pin, ...report });
+    check("устройство: выдуманная кука не помогает", r.ok === false && r.code === "throttled", r);
+    r = await device("uchet_dev=" + zero + "." + (own.cookie.split(".")[1] || "")).call("get_report", { pin, ...report });
+    check("устройство: пропуск с другим номером устройства не подходит", r.ok === false && r.code === "throttled", r);
+    r = await device().call("get_report", { pin, ...report, _dev: own.cookie.split("=")[1] || "x" });
+    check("устройство: пропуск в теле запроса прокси не берёт", r.ok === false && r.code === "throttled", r);
+
+    // Подбор с самого узнанного устройства: во время замка верный код отличим от неверного, поэтому попытки считаются ему.
+    for (let i = 0; i < 9; i++) await second.call("login", { pin: "0003" + i });
+    r = await second.call("login", { pin });
+    check("устройство: замок, девять ошибок со своего телефона - верный код ещё проходит", r.ok === true, r);
+    await second.call("login", { pin: "00039" });
+    r = await second.call("login", { pin });
+    check("устройство: замок, десять ошибок со своего телефона - дальше он как незнакомый", r.ok === false && r.code === "throttled", r);
+    r = await own.call("login", { pin });
+    check("устройство: ошибки на одном телефоне другому не мешают", r.ok === true, r);
+    await Promise.all(Array.from({ length: 40 }, (_, i) => rush.call("login", { pin: "0004" + i })));
+    r = await rush.call("login", { pin });
+    check("устройство: сорок неверных кодов разом - верный после них не проходит", r.ok === false && r.code === "throttled", r);
+    r = await own.call("dashboard", { pin, from: "2020-01-01", to: "2020-01-01" });
+    const seen = (key) => (r.pin_failures || []).find((x) => x.key === key) || {};
+    check("устройство: счёт точный - по десять на каждый телефон", seen("dev:" + second.id()).count === 10 && seen("dev:" + rush.id()).count === 10,
+      { second: seen("dev:" + second.id()).count, rush: seen("dev:" + rush.id()).count });
+    check("устройство: в сводке такие попытки подписаны", /где раньше входили верным кодом/.test(seen("dev:" + second.id()).name || ""), seen("dev:" + second.id()).name);
+    check("устройство: выдуманные куки в счёт не попадают", !seen("dev:" + zero).count, seen("dev:" + zero));
+    check("устройство: подпись общего счётчика - закрывается вход с новых устройств", /с новых устройств закрывается на 5 минут/.test(seen("master").name || ""), seen("master"));
+    if (dpin) {
+      const was = seen("dev:" + own.id()).count || 0;
+      r = await own.call("login", { pin: dpin });
+      check("устройство: пропуск собственника не пускает с другим верным кодом", r.ok === false && r.code === "throttled", r);
+      r = await own.call("dashboard", { pin, from: "2020-01-01", to: "2020-01-01" });
+      check("устройство: верный код без своего пропуска считается так же, как неверный", was === 1 && seen("dev:" + own.id()).count === 2, { was, now: seen("dev:" + own.id()).count });
+      await call("test_cleanup", {});
+      r = await own.call("login", { pin: dpin });
+      const both = own.cookie;
+      for (let i = 0; i < 10; i++) await bad.call("login", { pin: "0002" + i, point_id: "zz_test" });
+      const a = await own.call("login", { pin }), b = await own.call("login", { pin: dpin });
+      check("устройство: помнит оба кода, которыми входили", r.ok === true && /^uchet_dev=[0-9a-f]{16}\.[0-9a-f]{32}\.[0-9a-f]{32}$/.test(both)
+        && a.role === "owner" && b.role === "driver", { both: both.length, a, b });
+    } else console.log("  пропуск: два кода на одном устройстве - нужен TANDEM_DRIVER_PIN");
+  } finally {
+    await call("test_cleanup", {});
+  }
+};
+
 // Единый вход (миграция 0029): служебный ключ и счётчик неверных кодов. Идёт последним:
 // раздел сам запирает вход по коду для служебной точки, замок снимает уборка теста.
 SECTIONS.gate = async () => {
